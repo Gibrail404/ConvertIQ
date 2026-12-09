@@ -531,29 +531,33 @@ def create_app() -> FastAPI:
 
     # ---------- overview ----------
     @app.get("/v1/overview")
-    def overview(days: int = 30, s=Depends(db), user: User = Depends(current_user)):
+    def overview(days: int = 30, store_id: str = "", s=Depends(db), user: User = Depends(current_user)):
         days = days if days in (7, 30, 90) else 30
         since = now() - dt.timedelta(days=days)
-        stores = list(s.scalars(select(Store).where(Store.user_id == user.id)))
+        all_stores = list(s.scalars(select(Store).where(Store.user_id == user.id)))
+        stores = [st for st in all_stores if st.id == store_id] if store_id else all_stores     # one store when asked, else all
+        if store_id and not stores:
+            raise HTTPException(404, "Store not found")
         ids = [st.id for st in stores] or [""]
+        all_ids = [st.id for st in all_stores] or [""]
         def n(typ): return s.scalar(select(func.count(func.distinct(Event.visitor))).where(Event.store_id.in_(ids), Event.type == typ, Event.ts >= since)) or 0
         visitors, carts, purchases = n("pageview"), n("add_to_cart"), n("purchase")
         revenue = s.scalar(select(func.coalesce(func.sum(Event.value), 0.0)).where(Event.store_id.in_(ids), Event.type == "purchase", Event.ts >= since)) or 0.0
         series: dict[str, dict[str, int]] = defaultdict(lambda: {"visitors": 0, "purchases": 0})
         for d, typ, c in s.execute(select(func.date(Event.ts), Event.type, func.count(func.distinct(Event.visitor))).where(Event.store_id.in_(ids), Event.type.in_(("pageview", "purchase")), Event.ts >= since).group_by(func.date(Event.ts), Event.type)).all():
             series[str(d)]["visitors" if typ == "pageview" else "purchases"] = c
-        per: dict[str, dict[str, float]] = {st.id: {"visitors": 0, "add_to_cart": 0, "purchases": 0, "revenue": 0.0} for st in stores}
-        for sid, typ, c in s.execute(select(Event.store_id, Event.type, func.count(func.distinct(Event.visitor))).where(Event.store_id.in_(ids), Event.type.in_(("pageview", "add_to_cart", "purchase")), Event.ts >= since).group_by(Event.store_id, Event.type)).all():
+        per: dict[str, dict[str, float]] = {st.id: {"visitors": 0, "add_to_cart": 0, "purchases": 0, "revenue": 0.0} for st in all_stores}
+        for sid, typ, c in s.execute(select(Event.store_id, Event.type, func.count(func.distinct(Event.visitor))).where(Event.store_id.in_(all_ids), Event.type.in_(("pageview", "add_to_cart", "purchase")), Event.ts >= since).group_by(Event.store_id, Event.type)).all():
             per[sid]["visitors" if typ == "pageview" else typ] = c
-        for sid, val in s.execute(select(Event.store_id, func.coalesce(func.sum(Event.value), 0.0)).where(Event.store_id.in_(ids), Event.type == "purchase", Event.ts >= since).group_by(Event.store_id)).all():
+        for sid, val in s.execute(select(Event.store_id, func.coalesce(func.sum(Event.value), 0.0)).where(Event.store_id.in_(all_ids), Event.type == "purchase", Event.ts >= since).group_by(Event.store_id)).all():
             per[sid]["revenue"] = val or 0.0
         by_store = [{"id": st.id, "name": st.name or st.host, "host": st.host, "platform": st.platform, "snippet_seen": st.snippet_seen.isoformat() if st.snippet_seen else None,
                      **per[st.id], "add_to_cart_rate": (per[st.id]["add_to_cart"] / per[st.id]["visitors"]) if per[st.id]["visitors"] else None,
-                     "conversion_rate": (per[st.id]["purchases"] / per[st.id]["visitors"]) if per[st.id]["visitors"] else None} for st in stores]
+                     "conversion_rate": (per[st.id]["purchases"] / per[st.id]["visitors"]) if per[st.id]["visitors"] else None} for st in all_stores]
         audits = [(st, s.scalar(select(Audit).where(Audit.store_id == st.id, Audit.status == "done").order_by(Audit.created.desc()).limit(1))) for st in stores]
         exps = list(s.scalars(select(Experiment).where(Experiment.store_id.in_(ids)).order_by(Experiment.created.desc())))
         pend = s.scalar(select(func.count()).select_from(Recommendation).where(Recommendation.store_id.in_(ids), Recommendation.status == "pending")) or 0
-        return {"days": days, "stores": len(stores), "visitors": visitors, "add_to_cart": carts, "purchases": purchases, "revenue": revenue,
+        return {"days": days, "stores": len(all_stores), "scope": stores[0].id if store_id else "all", "visitors": visitors, "add_to_cart": carts, "purchases": purchases, "revenue": revenue,
                 "conversion_rate": (purchases / visitors) if visitors else None, "add_to_cart_rate": (carts / visitors) if visitors else None,
                 "series": [{"date": k, **v} for k, v in sorted(series.items())], "pending_recommendations": pend, "by_store": by_store,
                 "experiments": {"running": sum(1 for e in exps if e.status == "running"), "total": len(exps), "recent": [exp_out(s, e) for e in exps[:5]]},

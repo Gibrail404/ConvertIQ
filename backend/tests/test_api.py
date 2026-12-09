@@ -159,3 +159,6 @@ def test_preview_approve_and_per_store_metrics(client, user, store_url):
     assert e["changes"][0]["selector"] == "button" and e["path_match"] == "/products/" and e["status"] == "draft"
     ov = client.get("/v1/overview?days=30", headers=user).json()
     assert ov["by_store"][0]["id"] == st["id"] and ov["by_store"][0]["visitors"] == 0 and ov["by_store"][0]["snippet_seen"] is None
+    one = client.get(f"/v1/overview?days=30&store_id={st['id']}", headers=user).json()
+    assert one["scope"] == st["id"] and len(one["audits"]) == 1 and len(one["by_store"]) == 1
+    assert client.get("/v1/overview?store_id=st_nope", headers=user).status_code == 404

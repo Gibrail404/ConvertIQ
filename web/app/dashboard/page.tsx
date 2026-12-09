@@ -9,12 +9,12 @@ export default function Dashboard() {
   const { session } = useSession();
   const [days, setDays] = useState(30);
   const [storeId, setStoreId] = useState("all");
-  const { data, error, loading, reload } = useApi<Overview>(session.token, `/v1/overview?days=${days}`);
+  const { data, error, loading, reload } = useApi<Overview>(session.token, `/v1/overview?days=${days}${storeId === "all" ? "" : `&store_id=${storeId}`}`);
   if (loading && !data) return <><PageHeader title="Dashboard" lede="Loading your stores." /><Loading what="Loading the dashboard" /></>;
   if (error || !data) return <><PageHeader title="Dashboard" lede="Your stores at a glance." /><ErrorBox message={error ?? "Nothing to show."} onRetry={reload} /></>;
   const noStores = data.stores === 0;
   const sel = data.by_store.find((b) => b.id === storeId);
-  const m = sel ?? { visitors: data.visitors, add_to_cart: data.add_to_cart, purchases: data.purchases, revenue: data.revenue, add_to_cart_rate: data.add_to_cart_rate, conversion_rate: data.conversion_rate };
+  const m = data;                                    // the server already returns only the chosen store when one is selected
   const hasTraffic = m.visitors > 0;
   const scope = sel ? sel.name : data.stores > 1 ? `all ${data.stores} stores` : "your store";
   const active = data.experiments.recent.find((e) => e.status === "running") ?? data.experiments.recent[0];
@@ -27,7 +27,7 @@ export default function Dashboard() {
       ) : (
         <>
           <div className="kpis">
-            <Kpi tone="blue" icon={ICONS.users} value={hasTraffic ? m.visitors.toLocaleString() : "–"} label={`Visitors, ${scope}`} sub={hasTraffic ? (sel ? "unique visitors" : <Spark values={data.series.map((s) => s.visitors)} />) : "no tracked visits yet, see the box below"} />
+            <Kpi tone="blue" icon={ICONS.users} value={hasTraffic ? m.visitors.toLocaleString() : "–"} label={`Visitors, ${scope}`} sub={hasTraffic ? <Spark values={data.series.map((s) => s.visitors)} /> : "no tracked visits yet, see the box below"} />
             <Kpi tone="green" icon={ICONS.cart} value={fmtPct(m.add_to_cart_rate)} label="Add-to-cart rate" sub={hasTraffic ? `${m.add_to_cart} visitors added to cart` : "needs the snippet"} />
             <Kpi tone="orange" icon={ICONS.check} value={fmtPct(m.conversion_rate)} label="Conversion rate" sub={hasTraffic ? `${m.purchases} purchases` : "needs the snippet"} />
             <Kpi tone="violet" icon={ICONS.money} value={hasTraffic ? m.revenue.toLocaleString(undefined, { maximumFractionDigits: 0 }) : "–"} label="Revenue seen" sub="from tracked purchases only" />
