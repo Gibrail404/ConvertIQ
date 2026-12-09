@@ -119,7 +119,7 @@ def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
     soup = BeautifulSoup(home.text, "lxml")
     title = (soup.title.string or "").strip() if soup.title else ""
     og = soup.find("meta", property="og:site_name")
-    name = (og["content"].strip() if og and og.get("content") else "") or title.split("|")[0].split("-")[0].strip() or base.netloc
+    name = (og["content"].strip() if og and og.get("content") else "") or title.split("|")[0].split("-")[0].strip() or base.netloc.removeprefix("www.")
 
     if len(name) < 2 or "://" in name or name.lower().startswith("just another"):
         name = base.netloc.removeprefix("www.")
@@ -129,12 +129,16 @@ def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
             products = cat.shopify_products(origin)
         elif det.platform in ("woocommerce", "wordpress"):
             products = cat.woo_products(origin)
+        elif det.platform == "magento":
+            products = cat.magento_products(origin)
     except FetchError:
         pass
     catalog_source = products[0].source if products else None
-    if det.platform in ("shopify", "woocommerce") and not products:
+    if det.platform in ("shopify", "woocommerce", "magento") and not products:
         notes.append("The public product list was not available (the store may have turned it off), so product pages were found from the sitemap and home page instead.")
 
+    if det.platform == "magento" and "RootCmp_" in det.signals:
+        notes.append("This store is a headless Magento storefront that draws many page parts in the browser. The catalog numbers come from its public product data, but checks that read page content (reviews, shipping, returns) may under-report.")
     urls = [p.url for p in products if p.url][:max_pages] if products else []
     if len(urls) < max_pages:
         for u in cat.product_links(origin, home, max_pages):

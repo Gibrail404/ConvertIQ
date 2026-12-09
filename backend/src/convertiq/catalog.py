@@ -1,6 +1,6 @@
 """Read a store's public product catalog without any login.
 
-Shopify exposes /products.json, WooCommerce exposes /wp-json/wc/store/v1/products. For other platforms we fall back
+Shopify exposes /products.json, WooCommerce exposes /wp-json/wc/store/v1/products, Magento exposes /graphql. For other platforms we fall back
 to product links found in the sitemap or home page, and read schema.org Product data from each page.
 """
 from __future__ import annotations
@@ -81,6 +81,34 @@ def woo_products(origin: str, limit: int = 100) -> list[Product]:
                            images=len(p.get("images") or []), image=_first_image(p.get("images")), description_words=_words((p.get("description") or "") + " " + (p.get("short_description") or "")),
                            in_stock=p.get("is_in_stock"), variants=max(1, len(p.get("variations") or [])),
                            rating=float(rating) if rating not in (None, "", "0") else None, reviews=p.get("review_count"), source="woocommerce store api"))
+    return out
+
+
+_MAGENTO_Q = ('{ products(filter:{category_id:{eq:"2"}}, pageSize:%d){ items{ name url_key url_suffix stock_status rating_summary review_count '
+              'small_image{url} media_gallery{url} description{html} short_description{html} '
+              'price_range{minimum_price{final_price{value currency}}} } } }')
+
+
+def magento_products(origin: str, limit: int = 100) -> list[Product]:
+    """Magento (including PWA Studio storefronts) exposes a public GraphQL catalog at /graphql; read-only GET."""
+    from urllib.parse import quote
+    data = _json(f"{origin}/graphql?query={quote(_MAGENTO_Q % min(limit, 100))}")
+    items = (((data or {}).get("data") or {}).get("products") or {}).get("items") or []
+    out: list[Product] = []
+    for p in items:
+        price = (((p.get("price_range") or {}).get("minimum_price") or {}).get("final_price")) or {}
+        try:
+            val = float(price.get("value")) if price.get("value") is not None else None
+        except (TypeError, ValueError):
+            val = None
+        rs = p.get("rating_summary")
+        gallery = [g.get("url") for g in (p.get("media_gallery") or []) if isinstance(g, dict) and g.get("url")]
+        img = ((p.get("small_image") or {}).get("url")) or (gallery[0] if gallery else None)
+        desc = ((p.get("description") or {}).get("html") or "") + " " + ((p.get("short_description") or {}).get("html") or "")
+        out.append(Product(title=p.get("name", ""), url=f"{origin}/{p.get('url_key', '')}{p.get('url_suffix') or ''}", price=val, currency=price.get("currency"),
+                           images=len(gallery) or (1 if img else 0), image=img, description_words=_words(desc),
+                           in_stock=(p.get("stock_status") == "IN_STOCK") if p.get("stock_status") else None,
+                           rating=(float(rs) / 20.0) if rs else None, reviews=p.get("review_count"), source="magento graphql"))
     return out
 
 

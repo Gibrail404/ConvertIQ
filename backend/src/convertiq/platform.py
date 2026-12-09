@@ -7,7 +7,7 @@ SIGNALS: dict[str, list[tuple[str, str]]] = {
     "shopify": [("cdn.shopify.com", "html"), ("Shopify.theme", "html"), ("myshopify.com", "html"), ("/cdn/shop/", "html"), ("x-shopid", "header"), ("x-shopify-stage", "header")],
     "woocommerce": [("wp-content/plugins/woocommerce", "html"), ("woocommerce", "html"), ("generator\" content=\"WooCommerce", "html"), ("wc-ajax", "html")],
     "bigcommerce": [("cdn11.bigcommerce.com", "html"), ("bigcommerce.com", "html")],
-    "magento": [("Magento_", "html"), ("/static/version", "html"), ("mage/cookies", "html"), ("x-magento", "header")],
+    "magento": [("Magento_", "html"), ("/static/version", "html"), ("mage/cookies", "html"), ("x-magento", "header"), ("RootCmp_", "html"), ("data-media-backend", "html"), ("/media/catalog/product", "html"), ("pwa-studio", "html")],
     "wix": [("wixstatic.com", "html"), ("x-wix-request-id", "header")],
     "squarespace": [("static1.squarespace.com", "html"), ("squarespace-cdn.com", "html")],
     "prestashop": [("prestashop", "html")],

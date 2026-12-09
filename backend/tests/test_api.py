@@ -171,3 +171,17 @@ def test_visibility_guess():
                          '<div class="hidden md:block"><button class="x">b</button></div><button class="x" hidden>c</button>', "lxml")
     assert [likely_visible(b) for b in soup.select("button")] == [False, True, False]
     assert pick(soup, "button.x").get_text() == "b"
+
+
+def test_magento_detected_and_catalog_read(monkeypatch):
+    from convertiq import catalog as cat
+    from convertiq.platform import detect
+    d = detect('<html data-media-backend="https://x.test/media/"><script src="/RootCmp_CMS_PAGE.1.js"></script>', {})
+    assert d.platform == "magento"
+    item = {"name": "Shoe", "url_key": "shoe-1", "url_suffix": ".html", "stock_status": "IN_STOCK", "rating_summary": 80, "review_count": 3,
+            "small_image": {"url": "https://x.test/media/a.jpg"}, "media_gallery": [{"url": "u1"}, {"url": "u2"}],
+            "description": {"html": "<p>one two three</p>"}, "short_description": {"html": ""},
+            "price_range": {"minimum_price": {"final_price": {"value": "1499", "currency": "INR"}}}}
+    monkeypatch.setattr(cat, "_json", lambda url: {"data": {"products": {"items": [item]}}})
+    p = cat.magento_products("https://x.test")[0]
+    assert (p.url, p.price, p.currency, p.images, p.rating, p.description_words, p.in_stock) == ("https://x.test/shoe-1.html", 1499.0, "INR", 2, 4.0, 3, True)
