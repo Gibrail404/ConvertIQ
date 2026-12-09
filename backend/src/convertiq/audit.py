@@ -62,6 +62,8 @@ def page_signals(page: Page, catalog_words: int | None = None) -> dict[str, Any]
     desc_words = len(re.findall(r"\w+", (ld or {}).get("description", "") or "")) or len(re.findall(r"\w+", " ".join(el.get_text(" ") for el in soup.select("[class*=description], [id*=description], .product__description, .woocommerce-product-details__short-description"))))
     return {
         "url": page.url,
+        "title": ((soup.find("meta", property="og:title") or {}).get("content") or (soup.title.string if soup.title else "") or "").strip()[:120],
+        "image": (soup.find("meta", property="og:image") or {}).get("content") or (ld_imgs[0] if isinstance(ld_imgs, list) and ld_imgs else ld_imgs if isinstance(ld_imgs, str) else None),
         "reviews": bool((ld or {}).get("aggregateRating")) or any(w in low for w in REVIEW_WIDGETS),
         "shipping": bool(SHIP_RE.search(text)),
         "returns": bool(RETURN_RE.search(text)),
@@ -78,6 +80,28 @@ def page_signals(page: Page, catalog_words: int | None = None) -> dict[str, Any]
         "size_guide_seen": bool(SIZE_RE.search(text)),
         "ms": page.ms,
     }
+
+
+def find_logo(soup: BeautifulSoup, origin: str) -> str | None:
+    from urllib.parse import urljoin
+    import json as _json
+    for s in soup.find_all("script", type="application/ld+json"):
+        try:
+            data = _json.loads(s.string or "")
+        except ValueError:
+            continue
+        for d in (data if isinstance(data, list) else [data]):
+            if isinstance(d, dict) and d.get("@type") in ("Organization", "OnlineStore", "Store"):
+                lg = d.get("logo")
+                lg = lg.get("url") if isinstance(lg, dict) else lg
+                if isinstance(lg, str) and lg:
+                    return urljoin(origin, lg)
+    for sel in ({"rel": "apple-touch-icon"}, {"rel": "icon"}, {"rel": "shortcut icon"}):
+        el = soup.find("link", attrs=sel)
+        if el and el.get("href"):
+            return urljoin(origin, el["href"])
+    og = soup.find("meta", property="og:image")
+    return urljoin(origin, og["content"]) if og and og.get("content") else None
 
 
 def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
@@ -155,13 +179,17 @@ def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
     recs = []
     for c in sorted((c for c in checks if c["scope"] == "product" and c["status"] != "pass"), key=lambda c: (-c["weight"], c["pass_rate"])):
         sev = "high" if c["status"] == "fail" and c["weight"] >= 2 else "medium"
-        recs.append({"check_id": c["id"], "title": CHECKS[c["id"]]["test"].split(" and measure")[0].split(", then measure")[0], "rationale": f"{c['title']}: only {c['passed']} of {c['total']} sampled product pages pass. {c['why']}", "test": CHECKS[c["id"]]["test"], "severity": sev, "evidence": {"passed": c["passed"], "total": c["total"], "examples": c["failing_urls"]}})
+        recs.append({"check_id": c["id"], "title": CHECKS[c["id"]]["test"].split(" and measure")[0].split(", then measure")[0], "rationale": f"{c['title']}: only {c['passed']} of {c['total']} sampled product pages pass. {c['why']}", "test": CHECKS[c["id"]]["test"], "severity": sev, "evidence": {"passed": c["passed"], "total": c["total"], "examples": c["failing_urls"],
+                     "pages": [{"url": p["url"], "title": p["title"], "image": p["image"]} for p in pages if not p[c["id"]]][:4]}})
 
     prices = [p.price for p in products if p.price]
     return {
         "url": origin, "name": name, "platform": det.platform, "platform_label": det.label, "platform_signals": det.signals,
         "catalog": {"source": catalog_source, "products_read": len(products), "median_price": sorted(prices)[len(prices) // 2] if prices else None,
                     "out_of_stock": sum(1 for p in products if p.in_stock is False), "with_reviews": sum(1 for p in products if p.reviews)},
+        "logo": find_logo(soup, origin),
+        "products_preview": [{"title": p.title, "url": p.url, "image": p.image, "price": p.price, "currency": p.currency, "in_stock": p.in_stock} for p in products[:24]],
+        "page_cards": [{"url": p["url"], "title": p["title"], "image": p["image"], "missing": [cid for cid in CHECKS if not p[cid]]} for p in pages],
         "pages_sampled": len(pages), "checks": checks, "score": score, "recommendations": recs, "notes": notes,
         "coverage": "full" if pages else "site_only", "home": {"status": home.status, "ms": home.ms, "bytes": len(home.text.encode()), "title": title},
         "limits": "This audit reads public pages only. It has no traffic or sales data, so it cannot say how much any issue costs. Install the tracking snippet to measure that.",

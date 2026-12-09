@@ -43,13 +43,27 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
 
       {r && (
         <>
+          <section className="store-hero">
+            <Thumb src={r.logo} alt="" className="logo" fallback={(st.name || st.host).slice(0, 1).toUpperCase()} />
+            <div><h2>{r.name}</h2><p>{r.platform_label}. We read {r.catalog.products_read} products from the public catalog and deep-checked {r.pages_sampled} product pages.</p></div>
+          </section>
           <div className="kpis">
             <div className="kpi"><ScoreRing score={a?.score ?? null} size={72} /><div><div className="kpi-label">Audit score</div><div className="kpi-sub">{r.coverage === "full" ? `${r.pages_sampled} product pages checked` : "Site-only: no product page could be read"}</div></div></div>
-            <Kpi tone="blue" icon={ICONS.store} value={r.catalog.products_read || "–"} label="Products read" sub={r.catalog.source ?? "from product pages"} />
+            <Kpi tone="blue" icon={ICONS.store} value={r.catalog.products_read || "–"} label="Products read" sub={r.catalog.products_read >= 250 || r.catalog.products_read === 100 ? "first part of the catalog (read limit)" : r.catalog.source ?? "from product pages"} />
             <Kpi tone="orange" icon={ICONS.pulse} value={`${r.home.ms} ms`} label="Home page response" sub={`${Math.round(r.home.bytes / 1024)} KB of HTML`} />
             <Kpi tone="violet" icon={ICONS.check} value={r.checks.filter((c) => c.status !== "pass").length} label="Checks to improve" sub={`of ${r.checks.length} run`} />
           </div>
           {r.notes.map((n) => <p key={n} className="callout">{n}</p>)}
+          {r.products_preview?.length > 0 && (
+            <section className="panel">
+              <header className="panel-head"><div><h2>Products we read</h2><p className="panel-hint">Straight from the store&apos;s public catalog, so you can check we are reading the right store. Showing {r.products_preview.length} of {r.catalog.products_read}.</p></div></header>
+              <div className="pgrid">{r.products_preview.map((p) => (
+                <a key={p.url} className="pcard" href={p.url} target="_blank" rel="noreferrer">
+                  <Thumb src={p.image} alt={p.title} className="pimg" fallback="" />
+                  <div className="pt">{p.title}</div>
+                  <div className="pp">{p.price != null ? `${p.currency ?? ""} ${p.price}`.trim() : "Price on page"}{p.in_stock === false && <span className="oos"> Sold out</span>}</div>
+                </a>))}</div>
+            </section>)}
           <section className="panel">
             <header className="panel-head"><div><h2>What the audit found</h2><p className="panel-hint">Each row is counted by code across the product pages that were read. Worst first.</p></div></header>
             {sorted.map((c) => (
@@ -59,28 +73,18 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
                 <div className="bar"><i className={c.status} style={{ width: `${Math.round(c.pass_rate * 100)}%` }} /></div>
                 <Chip kind={c.status === "pass" ? "good" : c.status === "warn" ? "warn" : "high"}>{c.passed} of {c.total}</Chip>
               </div>))}
+            {r.page_cards?.length > 0 && <><h3 className="subhead">Product pages we checked</h3><div className="pgrid">{r.page_cards.map((p) => (
+              <a key={p.url} className="pcard" href={p.url} target="_blank" rel="noreferrer"><Thumb src={p.image} alt={p.title} className="pimg" fallback="" /><div className="pt">{p.title || p.url}</div>
+                <div className="pp">{p.missing.length === 0 ? <span className="okc">Nothing missing</span> : <span className="oos">Missing: {p.missing.map((m) => r.checks.find((c) => c.id === m)?.title.toLowerCase() ?? m).slice(0, 3).join(", ")}{p.missing.length > 3 ? ` +${p.missing.length - 3}` : ""}</span>}</div></a>))}</div></>}
             <p className="disclaimer">{r.limits}</p>
           </section>
         </>)}
 
-      <div style={{ height: 14 }} />
-      <section className="panel">
-        <header className="panel-head"><div><h2>Measure real shoppers</h2><p className="panel-hint">One line of code gives ConvertIQ real visits, add-to-cart and purchases, and lets it run approved tests on your live store.</p></div>
-          <div className="status-line"><span className={`dot ${st.snippet_seen ? "on" : "pulse"}`} />{st.snippet_seen ? `Snippet detected, ${st.events.toLocaleString()} events received` : "Waiting for the first visit with the snippet"}</div></header>
-        <div className="tabs">{(["shopify", "woocommerce", "other"] as const).map((t) => <button key={t} type="button" className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t === "other" ? "Other platforms" : t === "shopify" ? "Shopify" : "WooCommerce"}</button>)}</div>
-        <div className="code" role="region" aria-label="Snippet"><button type="button" className="btn copy" onClick={() => { navigator.clipboard?.writeText(snippet); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>{snippet}</div>
-        <ol className="howto-list">{GUIDE[tab].map((x) => <li key={x}>{x}</li>)}</ol>
-        <p className="disclaimer">The snippet stores one anonymous visitor id in the browser and collects page, add-to-cart and purchase events. It reads no names, emails or card details.</p>
-      </section>
-
-      <div style={{ height: 14 }} />
-      <Connector storeId={id} platform={st.platform} />
-      <div style={{ height: 14 }} />
       <div className="dash-grid">
         <section className="panel">
-          <header className="panel-head"><div><h2>Suggested tests</h2><p className="panel-hint">From the audit. Nothing runs until you approve and start it.</p></div></header>
+          <header className="panel-head"><div><h2>Suggested tests</h2><p className="panel-hint">Based on the checks that failed on the pages above, each with the pages where it was seen. We show the top few. Nothing runs until you approve and start it.</p></div></header>
           {recs.loading ? <Loading lines={2} /> : !recs.data || recs.data.length === 0 ? <EmptyViz icon={ICONS.bulb} title="No suggestions yet" text="Suggestions appear when an audit finds something to improve." /> : recs.data.map((x) => (
-            <div key={x.id} className="rec"><div className="body"><h3>{x.title} {x.evidence.source === "agent" && <Chip kind="good">AI agent</Chip>}</h3><p>{x.rationale}</p></div>
+            <div key={x.id} className="rec"><div className="body"><h3>{x.title} {x.evidence.source === "agent" && <Chip kind="good">AI agent</Chip>}</h3><p>{x.rationale}</p>{x.evidence.pages && x.evidence.pages.length > 0 && <div className="evid"><span>Seen on:</span>{x.evidence.pages.map((pg) => <a key={pg.url} href={pg.url} target="_blank" rel="noreferrer" title={pg.title}><Thumb src={pg.image} alt={pg.title} className="eimg" fallback="" /><em>{pg.title || "page"}</em></a>)}</div>}</div>
               <div className="acts">{x.status === "pending" ? <><button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></> : x.experiment_id ? <Link className="btn" href={`/experiments/${x.experiment_id}`}>Open test</Link> : <Chip kind="neutral">Rejected</Chip>}</div></div>))}
         </section>
         <section className="panel">
@@ -89,6 +93,19 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
             <ul className="plain">{exps.data.map((x) => <li key={x.id}><Link href={`/experiments/${x.id}`}>{x.name}</Link> <Chip kind={x.status === "running" ? "open" : "neutral"}>{x.status}</Chip>{x.verdict && <Chip kind={DECISION[x.verdict.decision]?.kind ?? "neutral"}>{DECISION[x.verdict.decision]?.label}</Chip>}</li>)}</ul>)}
         </section>
       </div>
+      <div style={{ height: 14 }} />
+      <details className="acc"><summary><span>Turn on live A/B tests (optional)</span><small>Needs one line added to your store theme</small></summary>
+      <section className="inner">
+        <p className="panel-hint">The audit above works without this. Add this one line to your store only if you want ConvertIQ to count real visits, add-to-carts and purchases, and run A/B tests. Ask whoever manages your store theme to paste it, or follow the steps for your platform below.</p><div style={{ height: 8 }} /><div>
+          <div className="status-line"><span className={`dot ${st.snippet_seen ? "on" : "pulse"}`} />{st.snippet_seen ? `Snippet detected, ${st.events.toLocaleString()} events received` : "Waiting for the first visit with the snippet"}</div></div>
+        <div className="tabs">{(["shopify", "woocommerce", "other"] as const).map((t) => <button key={t} type="button" className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t === "other" ? "Other platforms" : t === "shopify" ? "Shopify" : "WooCommerce"}</button>)}</div>
+        <div className="code" role="region" aria-label="Snippet"><button type="button" className="btn copy" onClick={() => { navigator.clipboard?.writeText(snippet); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>{snippet}</div>
+        <ol className="howto-list">{GUIDE[tab].map((x) => <li key={x}>{x}</li>)}</ol>
+        <p className="disclaimer">The snippet stores one anonymous visitor id in the browser and collects page, add-to-cart and purchase events. It reads no names, emails or card details.</p>
+      </section></details>
+
+      <details className="acc"><summary><span>Platform connection (optional)</span><small>Read-only orders and revenue</small></summary><Connector storeId={id} platform={st.platform} /></details>
+      <div style={{ height: 14 }} />
       {showForm && <NewTest storeId={id} onClose={() => setShowForm(false)} onDone={(eid) => router.push(`/experiments/${eid}`)} />}
     </>
   );
@@ -164,4 +181,17 @@ function Connector({ storeId, platform }: { storeId: string; platform: string })
         </form>)}
     </section>
   );
+}
+
+function Thumb({ src, alt, className, fallback }: { src?: string | null; alt: string; className: string; fallback: string }) {
+  const [bad, setBad] = useState(false);
+  if (!src || bad) return <div className={`${className} ph`} aria-hidden="true">{fallback}</div>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img className={className} src={small(src)} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
+}
+
+/** Product photos can be huge; Shopify's CDN can resize them, so cards load fast. */
+function small(u: string) {
+  const https = u.replace(/^http:/, "https:");
+  return /cdn\.shopify\.com|\/cdn\/shop\//.test(https) ? https + (https.includes("?") ? "&" : "?") + "width=320" : https;
 }

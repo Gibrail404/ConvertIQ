@@ -22,6 +22,7 @@ class Product:
     price: float | None = None
     currency: str | None = None
     images: int = 0
+    image: str | None = None
     description_words: int = 0
     in_stock: bool | None = None
     variants: int = 1
@@ -35,6 +36,13 @@ def _words(html: str) -> int:
     return len(re.findall(r"\w+", BeautifulSoup(html or "", "lxml").get_text(" ")))
 
 
+def _first_image(images) -> str | None:
+    first = (images or [None])[0]
+    if isinstance(first, dict):
+        return first.get("src") or first.get("thumbnail")
+    return first if isinstance(first, str) else None
+
+
 def _json(url: str):
     try:
         p = fetch(url, accept="application/json")
@@ -45,20 +53,20 @@ def _json(url: str):
         return None
 
 
-def shopify_products(origin: str, limit: int = 60) -> list[Product]:
+def shopify_products(origin: str, limit: int = 250) -> list[Product]:
     data = _json(f"{origin}/products.json?limit={min(limit, 250)}")
     out: list[Product] = []
     for p in (data or {}).get("products", [])[:limit]:
         variants = p.get("variants") or []
         prices = [float(v["price"]) for v in variants if v.get("price") not in (None, "")]
         out.append(Product(title=p.get("title", ""), url=f"{origin}/products/{p.get('handle', '')}", price=min(prices) if prices else None,
-                           images=len(p.get("images") or []), description_words=_words(p.get("body_html", "")),
+                           images=len(p.get("images") or []), image=_first_image(p.get("images")), description_words=_words(p.get("body_html", "")),
                            in_stock=any(v.get("available") for v in variants) if variants else None, variants=len(variants) or 1, source="shopify products.json",
                            extra={"vendor": p.get("vendor"), "type": p.get("product_type"), "tags": p.get("tags")}))
     return out
 
 
-def woo_products(origin: str, limit: int = 60) -> list[Product]:
+def woo_products(origin: str, limit: int = 100) -> list[Product]:
     data = _json(f"{origin}/wp-json/wc/store/v1/products?per_page={min(limit, 100)}")
     out: list[Product] = []
     for p in data if isinstance(data, list) else []:
@@ -70,7 +78,7 @@ def woo_products(origin: str, limit: int = 60) -> list[Product]:
             price = None
         rating = p.get("average_rating")
         out.append(Product(title=p.get("name", ""), url=p.get("permalink", ""), price=price, currency=pr.get("currency_code"),
-                           images=len(p.get("images") or []), description_words=_words((p.get("description") or "") + " " + (p.get("short_description") or "")),
+                           images=len(p.get("images") or []), image=_first_image(p.get("images")), description_words=_words((p.get("description") or "") + " " + (p.get("short_description") or "")),
                            in_stock=p.get("is_in_stock"), variants=max(1, len(p.get("variations") or [])),
                            rating=float(rating) if rating not in (None, "", "0") else None, reviews=p.get("review_count"), source="woocommerce store api"))
     return out
