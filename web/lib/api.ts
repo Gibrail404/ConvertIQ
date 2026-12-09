@@ -1,0 +1,74 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export const SERVER = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+export const STORAGE_KEY = "convertiq-session";
+export const SIGNED_OUT_EVENT = "convertiq-signed-out";
+export type Session = { token: string; name: string; email: string };
+
+export class ApiError extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
+
+function friendly(status: number, detail: unknown): string {
+  if (typeof detail === "string" && status !== 500) return detail;
+  if (status === 401) return "Your session has ended. Sign in again.";
+  if (status === 429) return "Too many requests. Wait a moment and try again.";
+  if (status === 404) return "Not found.";
+  if (status >= 500) return "The server had a problem. Try again in a moment.";
+  return "That did not work. Check what you entered.";
+}
+
+async function raw(path: string, init: RequestInit): Promise<Response> {
+  try { return await fetch(SERVER + path, init); } catch { throw new ApiError(0, "Cannot reach the server. Check your connection and try again."); }
+}
+
+export async function call<T>(token: string | null, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await raw(path, { method: init.method ?? "GET", headers: { ...(token ? { Authorization: "Bearer " + token } : {}), ...(init.body ? { "Content-Type": "application/json" } : {}) }, body: init.body ? JSON.stringify(init.body) : undefined });
+  if (!res.ok) {
+    let detail: unknown = null;
+    try { const j = await res.json(); detail = Array.isArray(j.detail) ? "Check the highlighted fields and try again." : j.detail; } catch { /* no body */ }
+    if (res.status === 401 && token && typeof window !== "undefined") window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    throw new ApiError(res.status, friendly(res.status, detail));
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function authenticate(mode: "login" | "signup", body: { email: string; password: string; name?: string }): Promise<Session> {
+  const j = await call<{ token: string; user: { name: string; email: string } }>(null, "/v1/auth/" + mode, { method: "POST", body });
+  return { token: j.token, name: j.user.name || j.user.email, email: j.user.email };
+}
+
+export function useApi<T>(token: string, path: string | null, opts: { pollMs?: number; poll?: (d: T) => boolean } = {}) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [n, setN] = useState(0);
+  const reload = useCallback(() => setN((x) => x + 1), []);
+  const optsRef = useRef(opts); optsRef.current = opts;
+  useEffect(() => {
+    if (!path) { setLoading(false); return; }
+    let live = true, timer: number | undefined;
+    const run = async (first: boolean) => {
+      if (first) setLoading(true);
+      try {
+        const d = await call<T>(token, path);
+        if (!live) return;
+        setData(d); setError(null);
+        if (optsRef.current.pollMs && optsRef.current.poll?.(d)) timer = window.setTimeout(() => run(false), optsRef.current.pollMs);
+      } catch (e) { if (live) setError((e as Error).message); } finally { if (live && first) setLoading(false); }
+    };
+    run(true);
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [token, path, n]);
+  return { data, error, loading, reload };
+}
+
+// ---- types (mirror the API) ----
+export type Check = { id: string; scope: "product" | "site"; title: string; weight: number; passed: number; total: number; pass_rate: number; status: "pass" | "warn" | "fail"; why: string; failing_urls: string[] };
+export type AuditResult = { url: string; name: string; platform: string; platform_label: string; platform_signals: string[]; catalog: { source: string | null; products_read: number; median_price: number | null; out_of_stock: number; with_reviews: number }; pages_sampled: number; checks: Check[]; score: number | null; notes: string[]; limits: string; coverage: "full" | "site_only"; home: { status: number; ms: number; bytes: number; title: string } };
+export type AuditBrief = { id: string; status: "running" | "done" | "failed"; score: number | null; created: string; error: string | null };
+export type Store = { id: string; url: string; host: string; name: string; platform: string; is_demo: boolean; created: string; public_key: string; snippet_seen: string | null; events: number; connector: { kind: string; shop: string } | null; audit: AuditBrief | null };
+export type AuditFull = AuditBrief & { result: AuditResult | null };
+export type Rec = { id: string; check_id: string; title: string; rationale: string; severity: "high" | "medium"; status: "pending" | "approved" | "rejected"; evidence: { passed: number; total: number; examples: string[] }; experiment_id: string | null; store_id?: string; store_name?: string };
+export type VerdictT = { decision: string; text: string; numbers_verified: boolean; facts: Record<string, number | string | string[]>; checks: { id: string; status: "ok" | "warn" | "fail"; title: string; detail: string }[] };
+export type Experiment = { id: string; store_id: string; store_name?: string; name: string; hypothesis: string; status: "draft" | "running" | "paused" | "completed"; path_match: string; primary_event: string; changes: { selector: string; action: string; value?: string }[]; created: string; started: string | null; planned_n_per_arm: number | null; rel_mde: number; visitors: { control: number; variant: number }; conversions: { control: number; variant: number }; verdict: VerdictT | null };
+export type Overview = { days: number; stores: number; visitors: number; add_to_cart: number; purchases: number; revenue: number; conversion_rate: number | null; add_to_cart_rate: number | null; series: { date: string; visitors: number; purchases: number }[]; pending_recommendations: number; experiments: { running: number; total: number; recent: Experiment[] }; audits: { store_id: string; name: string; platform: string; score: number | null; top_issues: { check_id: string; title: string; severity: string; rationale: string }[] }[] };

@@ -1,0 +1,518 @@
+from __future__ import annotations
+
+import datetime as dt
+import re
+import secrets
+import threading
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Any
+
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from . import auth, connectors, referee, stats
+from .assign import bucket, variant_name
+from .audit import run_audit
+from .config import get_settings
+from .db import Audit, Event, Experiment, Recommendation, Session as DbSession, Store, User, make_engine, make_sessionmaker, new_id, now
+from .safefetch import FetchError
+
+PUBLIC_PREFIXES = ("/v1/collect", "/v1/assign", "/v1/snippet.js")
+EVENT_TYPES = {"pageview", "product_view", "add_to_cart", "begin_checkout", "purchase", "exposure", "custom"}
+SNIPPET = (Path(__file__).parent / "snippet.js").read_text()
+
+
+class Limiter:
+    """Small in-memory sliding-window limiter. One instance per process, which is fine for a single Railway service."""
+
+    def __init__(self):
+        self.hits: dict[str, deque[float]] = defaultdict(deque)
+        self.lock = threading.Lock()
+
+    def allow(self, key: str, limit: int, window: float) -> bool:
+        t = time.monotonic()
+        with self.lock:
+            q = self.hits[key]
+            while q and q[0] < t - window:
+                q.popleft()
+            if len(q) >= limit:
+                return False
+            q.append(t)
+            if len(self.hits) > 20000:
+                self.hits.clear()
+            return True
+
+
+class SignupIn(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    password: str = Field(min_length=8, max_length=200)
+    name: str = Field(default="", max_length=120)
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+class StoreIn(BaseModel):
+    url: str = Field(min_length=3, max_length=500)
+
+
+class ExperimentIn(BaseModel):
+    name: str = Field(min_length=3, max_length=200)
+    hypothesis: str = Field(default="", max_length=1000)
+    path_match: str = Field(default="/", max_length=200)
+    primary_event: str = "add_to_cart"
+    changes: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
+    base_rate: float | None = Field(default=None, gt=0, lt=1)
+    rel_mde: float = Field(default=0.15, gt=0.01, le=2)
+
+
+class ConnectIn(BaseModel):
+    kind: str
+    shop: str = Field(default="", max_length=255)
+    secret: str = Field(default="", max_length=500)
+    key: str = Field(default="", max_length=200)
+
+
+def create_app() -> FastAPI:
+    cfg = get_settings()
+    engine = make_engine(cfg.database_url)
+    SessionLocal = make_sessionmaker(engine)
+    limiter = Limiter()
+    app = FastAPI(title="ConvertIQ API", version="0.2.0")
+
+    # ---------- CORS: public collection endpoints are open to any store; everything else only to our own web app ----------
+    @app.middleware("http")
+    async def cors(request: Request, call_next):
+        origin = request.headers.get("origin", "")
+        public = request.url.path.startswith(PUBLIC_PREFIXES)
+        allow = "*" if public else (origin if origin in cfg.cors_origins else None)
+        if request.method == "OPTIONS":
+            resp = Response(status_code=204)
+        else:
+            try:
+                resp = await call_next(request)
+            except Exception:
+                resp = JSONResponse({"detail": "Something went wrong on our side."}, status_code=500)
+        if allow:
+            resp.headers["Access-Control-Allow-Origin"] = allow
+            resp.headers["Access-Control-Allow-Headers"] = "authorization, content-type"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+            if allow != "*":
+                resp.headers["Vary"] = "Origin"
+        return resp
+
+    def db():
+        s = SessionLocal()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    def ip_of(request: Request) -> str:
+        return (request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "?"))
+
+    def current_user(request: Request, s=Depends(db)) -> User:
+        h = request.headers.get("authorization", "")
+        if not h.lower().startswith("bearer "):
+            raise HTTPException(401, "Please sign in.")
+        sess = s.get(DbSession, auth.token_hash(h[7:].strip()))
+        if not sess or sess.expires < now():
+            raise HTTPException(401, "Your session has ended. Please sign in again.")
+        u = s.get(User, sess.user_id)
+        if not u:
+            raise HTTPException(401, "Please sign in.")
+        return u
+
+    def own_store(store_id: str, user: User, s) -> Store:
+        st = s.get(Store, store_id)
+        if not st or st.user_id != user.id:
+            raise HTTPException(404, "Store not found.")       # same answer for 'not yours' and 'does not exist'
+        return st
+
+    # ---------- health ----------
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
+    @app.get("/v1/meta")
+    def meta():
+        return {"version": "0.2.0", "llm_configured": bool(cfg.gemini_api_key), "snippet_url": f"{cfg.public_api_url}/v1/snippet.js"}
+
+    # ---------- auth ----------
+    @app.post("/v1/auth/signup")
+    def signup(body: SignupIn, request: Request, s=Depends(db)):
+        if not limiter.allow("signup:" + ip_of(request), 10, 3600):
+            raise HTTPException(429, "Too many sign-ups from this address. Try again later.")
+        email = body.email.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise HTTPException(422, "Enter a valid email address.")
+        u = User(id=new_id("u"), email=email, name=body.name.strip(), pw_hash=auth.hash_password(body.password))
+        s.add(u)
+        try:
+            s.flush()
+        except IntegrityError:
+            s.rollback()
+            raise HTTPException(409, "An account with this email already exists.") from None
+        token = auth.new_session(s, u.id)
+        s.commit()
+        return {"token": token, "user": {"id": u.id, "email": u.email, "name": u.name}}
+
+    @app.post("/v1/auth/login")
+    def login(body: LoginIn, request: Request, s=Depends(db)):
+        if not limiter.allow("login:" + ip_of(request), 20, 600):
+            raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
+        u = s.scalar(select(User).where(User.email == body.email.strip().lower()))
+        if not u or not auth.verify_password(body.password, u.pw_hash):
+            raise HTTPException(401, "Email or password is not right.")
+        token = auth.new_session(s, u.id)
+        s.commit()
+        return {"token": token, "user": {"id": u.id, "email": u.email, "name": u.name}}
+
+    @app.post("/v1/auth/logout")
+    def logout(request: Request, s=Depends(db), user: User = Depends(current_user)):
+        sess = s.get(DbSession, auth.token_hash(request.headers["authorization"][7:].strip()))
+        if sess:
+            s.delete(sess)
+            s.commit()
+        return {"ok": True}
+
+    @app.get("/v1/me")
+    def me(user: User = Depends(current_user)):
+        return {"id": user.id, "email": user.email, "name": user.name}
+
+    # ---------- stores and audits ----------
+    def store_out(st: Store, s) -> dict[str, Any]:
+        a = s.scalar(select(Audit).where(Audit.store_id == st.id).order_by(Audit.created.desc()).limit(1))
+        ev = s.scalar(select(func.count()).select_from(Event).where(Event.store_id == st.id)) or 0
+        return {"id": st.id, "url": st.url, "host": st.host, "name": st.name or st.host, "platform": st.platform, "is_demo": st.is_demo, "created": st.created.isoformat(),
+                "public_key": st.public_key, "snippet_seen": st.snippet_seen.isoformat() if st.snippet_seen else None, "events": ev,
+                "connector": ({"kind": st.connector.get("kind"), "shop": st.connector.get("shop")} if st.connector else None),
+                "audit": ({"id": a.id, "status": a.status, "score": a.score, "created": a.created.isoformat(), "error": a.error} if a else None)}
+
+    def do_audit(store_id: str, audit_id: str):
+        s = SessionLocal()
+        try:
+            st, a = s.get(Store, store_id), s.get(Audit, audit_id)
+            try:
+                res = run_audit(st.url)
+                a.result, a.score, a.status = res, res["score"], "done"
+                st.platform = res["platform"]
+                if res["name"] and not st.name:
+                    st.name = res["name"]
+                s.query(Recommendation).filter(Recommendation.store_id == st.id, Recommendation.status == "pending").delete()
+                for r in res["recommendations"]:
+                    s.add(Recommendation(id=new_id("rec"), store_id=st.id, audit_id=a.id, check_id=r["check_id"], title=r["title"], rationale=r["rationale"] + " Suggested test: " + r["test"], evidence=r["evidence"], severity=r["severity"]))
+            except FetchError as e:
+                a.status, a.error = "failed", str(e)
+            except Exception:
+                a.status, a.error = "failed", "The audit hit an unexpected problem. Try again, or try another page of the store."
+            s.commit()
+        finally:
+            s.close()
+
+    @app.post("/v1/stores", status_code=201)
+    def add_store(body: StoreIn, bg: BackgroundTasks, request: Request, s=Depends(db), user: User = Depends(current_user)):
+        if not limiter.allow("audit:" + user.id, 30, 3600):
+            raise HTTPException(429, "You have started many audits this hour. Try again later.")
+        from .safefetch import normalise_store_url, check_url
+        try:
+            url = check_url(normalise_store_url(body.url))
+        except FetchError as e:
+            raise HTTPException(422, str(e)) from None
+        from urllib.parse import urlparse
+        host = urlparse(url).netloc
+        if s.scalar(select(func.count()).select_from(Store).where(Store.user_id == user.id)) >= 20:
+            raise HTTPException(409, "You can add up to 20 stores.")
+        st = Store(id=new_id("st"), user_id=user.id, url=url, host=host, public_key="pk_" + secrets.token_urlsafe(18))
+        a = Audit(id=new_id("au"), store_id=st.id)
+        s.add_all([st, a])
+        s.commit()
+        bg.add_task(do_audit, st.id, a.id)
+        return store_out(st, s)
+
+    @app.get("/v1/stores")
+    def list_stores(s=Depends(db), user: User = Depends(current_user)):
+        return [store_out(st, s) for st in s.scalars(select(Store).where(Store.user_id == user.id).order_by(Store.created.desc()))]
+
+    @app.get("/v1/stores/{store_id}")
+    def get_store(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        return store_out(own_store(store_id, user, s), s)
+
+    @app.delete("/v1/stores/{store_id}")
+    def delete_store(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        for model in (Event, Experiment, Recommendation, Audit):
+            s.query(model).filter(model.store_id == st.id).delete()
+        s.delete(st)
+        s.commit()
+        return {"ok": True}
+
+    @app.post("/v1/stores/{store_id}/audit", status_code=202)
+    def rerun_audit(store_id: str, bg: BackgroundTasks, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        if not limiter.allow("audit:" + user.id, 30, 3600):
+            raise HTTPException(429, "You have started many audits this hour. Try again later.")
+        a = Audit(id=new_id("au"), store_id=st.id)
+        s.add(a)
+        s.commit()
+        bg.add_task(do_audit, st.id, a.id)
+        return {"audit_id": a.id}
+
+    @app.get("/v1/stores/{store_id}/audit")
+    def latest_audit(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        a = s.scalar(select(Audit).where(Audit.store_id == st.id).order_by(Audit.created.desc()).limit(1))
+        if not a:
+            raise HTTPException(404, "No audit yet.")
+        return {"id": a.id, "status": a.status, "score": a.score, "created": a.created.isoformat(), "error": a.error, "result": a.result}
+
+    # ---------- connectors (read only) ----------
+    def run_connector(st: Store) -> dict[str, Any]:
+        c = st.connector or {}
+        sec = auth.decrypt(c.get("secret", "")) if c else None
+        if not c or sec is None:
+            raise FetchError("No working connection. Connect the store again.")
+        if c["kind"] == "shopify":
+            return connectors.shopify_summary(c["shop"], sec)
+        return connectors.woo_summary(st.url, c.get("key", ""), sec)
+
+    @app.post("/v1/stores/{store_id}/connect")
+    def connect(store_id: str, body: ConnectIn, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        if body.kind not in ("shopify", "woocommerce") or not body.secret:
+            raise HTTPException(422, "Choose Shopify or WooCommerce and enter the key.")
+        c = {"kind": body.kind, "shop": body.shop.strip().lower(), "key": body.key.strip(), "secret": auth.encrypt(body.secret.strip())}
+        old, st.connector = st.connector, c
+        try:
+            summary = run_connector(st)
+        except FetchError as e:
+            st.connector = old
+            raise HTTPException(422, str(e)) from None
+        s.commit()
+        return {"connected": True, "kind": c["kind"], "summary": summary}
+
+    @app.get("/v1/stores/{store_id}/connector")
+    def connector_summary(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        if not st.connector:
+            return {"connected": False}
+        try:
+            return {"connected": True, "kind": st.connector["kind"], "summary": run_connector(st)}
+        except FetchError as e:
+            return {"connected": True, "kind": st.connector["kind"], "error": str(e)}
+
+    @app.delete("/v1/stores/{store_id}/connector")
+    def disconnect(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        st.connector = None
+        s.commit()
+        return {"ok": True}
+
+    # ---------- snippet, collection and assignment (public) ----------
+    @app.get("/v1/snippet.js")
+    def snippet():
+        return Response(SNIPPET, media_type="application/javascript", headers={"Cache-Control": "public, max-age=300"})
+
+    def store_by_key(s, key: str) -> Store:
+        st = s.scalar(select(Store).where(Store.public_key == key))
+        if not st:
+            raise HTTPException(404, "Unknown key.")
+        return st
+
+    @app.post("/v1/collect")
+    async def collect(request: Request, s=Depends(db)):
+        if not limiter.allow("collect:" + ip_of(request), 600, 60):
+            raise HTTPException(429, "Slow down.")
+        import json
+        raw = await request.body()
+        if len(raw) > 200_000:
+            raise HTTPException(413, "Batch too large.")
+        try:
+            data = json.loads(raw)
+            st = store_by_key(s, str(data.get("key", "")))
+            events = data.get("events", [])
+            assert isinstance(events, list)
+        except (ValueError, AssertionError):
+            raise HTTPException(400, "Bad request.") from None
+        accepted = 0
+        for e in events[:200]:
+            try:
+                typ = str(e["type"])
+                if typ not in EVENT_TYPES:
+                    continue
+                eid = str(e["event_id"])[:64]
+                if s.scalar(select(Event.id).where(Event.store_id == st.id, Event.event_id == eid)):
+                    continue                  # idempotent: the same event sent twice is stored once
+                ts = now()
+                try:
+                    t = dt.datetime.fromisoformat(str(e.get("ts", "")).replace("Z", "+00:00")).replace(tzinfo=None)
+                    if abs((t - ts).total_seconds()) < 86400:
+                        ts = t
+                except ValueError:
+                    pass
+                v = e.get("value")
+                s.add(Event(store_id=st.id, event_id=eid, ts=ts, visitor=str(e["visitor"])[:64], type=typ, path=str(e.get("path", ""))[:300], product=(str(e["product"])[:200] if e.get("product") else None),
+                            value=float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None, device=(e.get("device") if e.get("device") in ("mobile", "desktop") else None),
+                            exp_id=(str(e["exp_id"])[:32] if e.get("exp_id") else None), variant=(e.get("variant") if e.get("variant") in ("control", "variant") else None)))
+                accepted += 1
+            except (KeyError, TypeError, ValueError):
+                continue
+        st.snippet_seen = now()
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+        return {"accepted": accepted}
+
+    @app.get("/v1/assign")
+    def assign(key: str, vid: str, path: str = "/", s=Depends(db)):
+        st = store_by_key(s, key)
+        out = []
+        for ex in s.scalars(select(Experiment).where(Experiment.store_id == st.id, Experiment.status == "running")):
+            if path.startswith(ex.path_match):
+                out.append({"id": ex.id, "variant": variant_name(bucket(ex.id, vid[:64])), "changes": ex.changes})
+        return {"experiments": out}
+
+    # ---------- experiments ----------
+    def counts(s, ex: Experiment) -> dict[str, tuple[int, int]]:
+        """(visitors, converters) per variant, counting each visitor once, converting only after their first exposure."""
+        exp_rows = s.execute(select(Event.visitor, Event.variant, func.min(Event.ts)).where(Event.store_id == ex.store_id, Event.exp_id == ex.id, Event.type == "exposure").group_by(Event.visitor, Event.variant)).all()
+        first: dict[str, tuple[str, dt.datetime]] = {}
+        for vis, var, ts in exp_rows:
+            if vis not in first or ts < first[vis][1]:
+                first[vis] = (var, ts)
+        conv = dict(s.execute(select(Event.visitor, func.min(Event.ts)).where(Event.store_id == ex.store_id, Event.type == ex.primary_event, Event.visitor.in_(list(first) or [""])).group_by(Event.visitor)).all())
+        out = {"control": [0, 0], "variant": [0, 0]}
+        for vis, (var, ts) in first.items():
+            out[var][0] += 1
+            if vis in conv and conv[vis] >= ts:
+                out[var][1] += 1
+        return {k: (v[0], v[1]) for k, v in out.items()}
+
+    def exp_out(s, ex: Experiment, detail: bool = False) -> dict[str, Any]:
+        c = counts(s, ex)
+        n_c, x_c = c["control"]
+        n_v, x_v = c["variant"]
+        d: dict[str, Any] = {"id": ex.id, "store_id": ex.store_id, "name": ex.name, "hypothesis": ex.hypothesis, "status": ex.status, "path_match": ex.path_match, "primary_event": ex.primary_event, "changes": ex.changes,
+                             "created": ex.created.isoformat(), "started": ex.started.isoformat() if ex.started else None, "planned_n_per_arm": ex.planned_n_per_arm, "rel_mde": ex.rel_mde,
+                             "visitors": {"control": n_c, "variant": n_v}, "conversions": {"control": x_c, "variant": x_v}}
+        if n_c and n_v:
+            v = referee.judge(n_c, x_c, n_v, x_v, planned_n_per_arm=ex.planned_n_per_arm, rel_mde=ex.rel_mde)
+            d["verdict"] = {"decision": v.decision, "text": v.text, "facts": v.facts, "checks": [c.__dict__ for c in v.checks], "numbers_verified": referee.guard(v.text, v.facts)[0]}
+        else:
+            d["verdict"] = None
+        return d
+
+    @app.post("/v1/stores/{store_id}/experiments", status_code=201)
+    def create_experiment(store_id: str, body: ExperimentIn, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        if body.primary_event not in ("add_to_cart", "purchase", "begin_checkout", "product_view"):
+            raise HTTPException(422, "Pick add_to_cart, begin_checkout, purchase or product_view as the main goal.")
+        for ch in body.changes:
+            if ch.get("action") not in ("text", "html", "hide", "css", "attr") or not isinstance(ch.get("selector"), str) or len(ch["selector"]) > 300:
+                raise HTTPException(422, "Each change needs a selector and an action (text, html, hide, css or attr).")
+        planned = stats.sample_size_per_arm(body.base_rate, body.rel_mde) if body.base_rate else None
+        ex = Experiment(id=new_id("ex"), store_id=st.id, name=body.name, hypothesis=body.hypothesis, path_match=body.path_match if body.path_match.startswith("/") else "/" + body.path_match,
+                        changes=body.changes, primary_event=body.primary_event, base_rate=body.base_rate, rel_mde=body.rel_mde, planned_n_per_arm=planned)
+        s.add(ex)
+        s.commit()
+        return exp_out(s, ex)
+
+    @app.get("/v1/stores/{store_id}/experiments")
+    def list_experiments(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        return [exp_out(s, e) for e in s.scalars(select(Experiment).where(Experiment.store_id == st.id).order_by(Experiment.created.desc()))]
+
+    def own_exp(exp_id: str, user: User, s) -> Experiment:
+        ex = s.get(Experiment, exp_id)
+        if not ex:
+            raise HTTPException(404, "Experiment not found.")
+        own_store(ex.store_id, user, s)
+        return ex
+
+    @app.get("/v1/experiments/{exp_id}")
+    def get_experiment(exp_id: str, s=Depends(db), user: User = Depends(current_user)):
+        return exp_out(s, own_exp(exp_id, user, s), True)
+
+    @app.post("/v1/experiments/{exp_id}/{action}")
+    def experiment_action(exp_id: str, action: str, s=Depends(db), user: User = Depends(current_user)):
+        ex = own_exp(exp_id, user, s)
+        if action == "start" and ex.status in ("draft", "paused"):
+            if not ex.changes:
+                raise HTTPException(409, "Add at least one change before starting.")
+            ex.status = "running"
+            ex.started = ex.started or now()
+        elif action == "pause" and ex.status == "running":
+            ex.status = "paused"
+        elif action == "stop" and ex.status in ("running", "paused"):
+            ex.status, ex.ended = "completed", now()
+        else:
+            raise HTTPException(409, f"Cannot {action} an experiment that is {ex.status}.")
+        s.commit()
+        return exp_out(s, ex)
+
+    @app.get("/v1/experiments")
+    def all_experiments(s=Depends(db), user: User = Depends(current_user)):
+        names = {st.id: (st.name or st.host) for st in s.scalars(select(Store).where(Store.user_id == user.id))}
+        rows = s.scalars(select(Experiment).where(Experiment.store_id.in_(list(names) or [""])).order_by(Experiment.created.desc()))
+        return [{**exp_out(s, e), "store_name": names[e.store_id]} for e in rows]
+
+    @app.get("/v1/recommendations")
+    def all_recs(s=Depends(db), user: User = Depends(current_user)):
+        names = {st.id: (st.name or st.host) for st in s.scalars(select(Store).where(Store.user_id == user.id))}
+        rows = s.scalars(select(Recommendation).where(Recommendation.store_id.in_(list(names) or [""])).order_by(Recommendation.created.desc()))
+        return [{"id": r.id, "store_id": r.store_id, "store_name": names[r.store_id], "check_id": r.check_id, "title": r.title, "rationale": r.rationale, "severity": r.severity, "status": r.status, "evidence": r.evidence, "experiment_id": r.experiment_id} for r in rows]
+
+    # ---------- recommendations ----------
+    @app.get("/v1/stores/{store_id}/recommendations")
+    def recs(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        return [{"id": r.id, "check_id": r.check_id, "title": r.title, "rationale": r.rationale, "severity": r.severity, "status": r.status, "evidence": r.evidence, "experiment_id": r.experiment_id}
+                for r in s.scalars(select(Recommendation).where(Recommendation.store_id == st.id).order_by(Recommendation.created.desc()))]
+
+    @app.post("/v1/recommendations/{rec_id}/{action}")
+    def rec_action(rec_id: str, action: str, s=Depends(db), user: User = Depends(current_user)):
+        r = s.get(Recommendation, rec_id)
+        if not r:
+            raise HTTPException(404, "Not found.")
+        own_store(r.store_id, user, s)
+        if action not in ("approve", "reject") or r.status != "pending":
+            raise HTTPException(409, "That recommendation is already decided.")
+        r.status = "approved" if action == "approve" else "rejected"
+        if action == "approve":
+            ex = Experiment(id=new_id("ex"), store_id=r.store_id, name=r.title[:200], hypothesis=r.rationale, recommendation_id=r.id, status="draft")
+            s.add(ex)
+            r.experiment_id = ex.id
+        s.commit()
+        return {"status": r.status, "experiment_id": r.experiment_id}
+
+    # ---------- overview ----------
+    @app.get("/v1/overview")
+    def overview(days: int = 30, s=Depends(db), user: User = Depends(current_user)):
+        days = days if days in (7, 30, 90) else 30
+        since = now() - dt.timedelta(days=days)
+        stores = list(s.scalars(select(Store).where(Store.user_id == user.id)))
+        ids = [st.id for st in stores] or [""]
+        def n(typ): return s.scalar(select(func.count(func.distinct(Event.visitor))).where(Event.store_id.in_(ids), Event.type == typ, Event.ts >= since)) or 0
+        visitors, carts, purchases = n("pageview"), n("add_to_cart"), n("purchase")
+        revenue = s.scalar(select(func.coalesce(func.sum(Event.value), 0.0)).where(Event.store_id.in_(ids), Event.type == "purchase", Event.ts >= since)) or 0.0
+        series: dict[str, dict[str, int]] = defaultdict(lambda: {"visitors": 0, "purchases": 0})
+        for d, typ, c in s.execute(select(func.date(Event.ts), Event.type, func.count(func.distinct(Event.visitor))).where(Event.store_id.in_(ids), Event.type.in_(("pageview", "purchase")), Event.ts >= since).group_by(func.date(Event.ts), Event.type)).all():
+            series[str(d)]["visitors" if typ == "pageview" else "purchases"] = c
+        audits = [(st, s.scalar(select(Audit).where(Audit.store_id == st.id, Audit.status == "done").order_by(Audit.created.desc()).limit(1))) for st in stores]
+        exps = list(s.scalars(select(Experiment).where(Experiment.store_id.in_(ids)).order_by(Experiment.created.desc())))
+        pend = s.scalar(select(func.count()).select_from(Recommendation).where(Recommendation.store_id.in_(ids), Recommendation.status == "pending")) or 0
+        return {"days": days, "stores": len(stores), "visitors": visitors, "add_to_cart": carts, "purchases": purchases, "revenue": revenue,
+                "conversion_rate": (purchases / visitors) if visitors else None, "add_to_cart_rate": (carts / visitors) if visitors else None,
+                "series": [{"date": k, **v} for k, v in sorted(series.items())], "pending_recommendations": pend,
+                "experiments": {"running": sum(1 for e in exps if e.status == "running"), "total": len(exps), "recent": [exp_out(s, e) for e in exps[:5]]},
+                "audits": [{"store_id": st.id, "name": st.name or st.host, "platform": st.platform, "score": a.score if a else None, "top_issues": (a.result or {}).get("recommendations", [])[:3] if a else []} for st, a in audits]}
+
+    return app

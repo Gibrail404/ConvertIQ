@@ -1,0 +1,127 @@
+{
+ "generated": "2026-12-09T12:01:07+00:00",
+ "rows": [
+  {
+   "store": "allbirds.com",
+   "ok": true,
+   "platform": "Shopify",
+   "products_read": 60,
+   "pages_sampled": 5,
+   "score": 93.5,
+   "coverage": "full",
+   "seconds": 5.9,
+   "notes": []
+  },
+  {
+   "store": "www.colourpop.com",
+   "ok": true,
+   "platform": "Shopify",
+   "products_read": 60,
+   "pages_sampled": 5,
+   "score": 85.2,
+   "coverage": "full",
+   "seconds": 7.4,
+   "notes": []
+  },
+  {
+   "store": "www.harney.com",
+   "ok": true,
+   "platform": "Shopify",
+   "products_read": 60,
+   "pages_sampled": 5,
+   "score": 96.8,
+   "coverage": "full",
+   "seconds": 3.9,
+   "notes": []
+  },
+  {
+   "store": "www.blendjet.com",
+   "ok": true,
+   "platform": "Shopify",
+   "products_read": 25,
+   "pages_sampled": 5,
+   "score": 57.4,
+   "coverage": "full",
+   "seconds": 8.8,
+   "notes": []
+  },
+  {
+   "store": "www.gymshark.com",
+   "ok": true,
+   "platform": "Shopify",
+   "products_read": 0,
+   "pages_sampled": 5,
+   "score": 78.7,
+   "coverage": "full",
+   "seconds": 23.9,
+   "notes": [
+    "The public product list was not available (the store may have turned it off), so product pages were found from the sitemap and home page instead."
+   ]
+  },
+  {
+   "store": "www.nutribullet.com",
+   "ok": true,
+   "platform": "WooCommerce",
+   "products_read": 60,
+   "pages_sampled": 5,
+   "score": 87.1,
+   "coverage": "full",
+   "seconds": 12.8,
+   "notes": []
+  },
+  {
+   "store": "offermanwoodshop.com",
+   "ok": true,
+   "platform": "WooCommerce",
+   "products_read": 53,
+   "pages_sampled": 5,
+   "score": 83.9,
+   "coverage": "full",
+   "seconds": 11.8,
+   "notes": []
+  },
+  {
+   "store": "www.daelmans.com",
+   "ok": true,
+   "platform": "WordPress (no store plugin found)",
+   "products_read": 0,
+   "pages_sampled": 0,
+   "score": null,
+   "coverage": "site_only",
+   "seconds": 10.2,
+   "notes": [
+    "No product pages could be read, so product checks were skipped. The site may block automated visitors or render products only with JavaScript."
+   ]
+  },
+  {
+   "store": "www.bobbibrown.com",
+   "ok": true,
+   "platform": "Unknown platform",
+   "products_read": 0,
+   "pages_sampled": 5,
+   "score": 69.0,
+   "coverage": "full",
+   "seconds": 9.8,
+   "notes": []
+  },
+  {
+   "store": "www.singer.com.au",
+   "ok": true,
+   "platform": "Unknown platform",
+   "products_read": 0,
+   "pages_sampled": 0,
+   "score": null,
+   "coverage": "site_only",
+   "seconds": 5.8,
+   "notes": [
+    "No product pages could be read, so product checks were skipped. The site may block automated visitors or render products only with JavaScript."
+   ]
+  },
+  {
+   "store": "www.mightyape.co.nz",
+   "ok": false,
+   "error": "The store answered with HTTP 403, so it could not be read (it may block automated visitors).",
+   "seconds": 1.7
+  }
+ ]
+}

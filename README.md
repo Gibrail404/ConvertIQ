@@ -1,0 +1,54 @@
+# ConvertIQ
+
+Conversion intelligence and experimentation for online stores. Paste any store link and ConvertIQ reads it, finds what hurts conversion, and lets you run real A/B tests on the live store with statistics you can trust.
+
+**Core rule:** the language model never computes or invents a number. Audit and statistics code produce every figure. Verdict text is a template filled from those figures, and a guard rejects any number that does not trace back to them.
+
+## What it does
+1. **Store audit, no install.** Detects the platform (Shopify, WooCommerce, BigCommerce, Magento, Wix, Squarespace, WordPress), reads the public catalog and product pages, and runs deterministic checks: reviews, shipping and returns information, images, description depth, structured data, add-to-cart button, trust signals, stock clarity, price clarity, HTTPS, mobile viewport, speed, page weight. Each check is counted across the product pages that were read.
+2. **Tracking snippet.** One script tag. Auto-detects Shopify and WooCommerce events (product view, add to cart, checkout, purchase), and has a manual API for custom sites.
+3. **A/B tests on the live store.** Approved experiments apply a change to the variant group in the browser. Visitors are bucketed deterministically, counted once from first exposure, and judged by a referee: sample ratio mismatch, enough visitors for the planned effect, confidence interval and p-value, then a decision (ship, keep running, stop, no difference, invalid).
+4. **Read-only connectors.** Shopify Admin API and WooCommerce REST for recent orders and revenue. Keys are encrypted at rest and never returned.
+5. **Human in the loop.** Suggested tests from the audit need an approval, and a test changes nothing on the store until it is started.
+
+## Architecture
+- `backend/` Python 3.12, FastAPI, SQLAlchemy (PostgreSQL in production, SQLite locally), httpx, BeautifulSoup. Dockerfile for Railway.
+- `web/` Next.js (App Router), TypeScript strict, plain CSS tokens, hand-built SVG charts. For Vercel.
+- Multi-tenant: email and password accounts (scrypt), hashed session tokens, every store scoped to its owner.
+- Safety: SSRF-safe fetcher (public addresses only, redirects re-checked, size and time caps), rate limits, idempotent event ingestion, CORS open only on the public snippet endpoints.
+
+## Run locally
+```bash
+cd backend && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+PYTHONPATH=src .venv/bin/python -m uvicorn --factory convertiq.api:create_app --port 8000
+cd ../web && npm install && NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
+cd ../backend && .venv/bin/python -m pytest
+```
+Environment variables are listed in `.env.example`.
+
+## Tested on live public stores
+`backend/scripts/compat.py` runs the real audit on live stores and writes `results/compat.json`. Last run:
+
+| Store | Platform found | Products read | Product pages checked | Result |
+|---|---|---|---|---|
+| allbirds.com | Shopify | 60 | 5 | Full audit |
+| colourpop.com | Shopify | 60 | 5 | Full audit |
+| harney.com | Shopify | 60 | 5 | Full audit |
+| blendjet.com | Shopify | 25 | 5 | Full audit |
+| gymshark.com | Shopify | 0 (product list disabled) | 5 | Full audit via sitemap |
+| nutribullet.com | WooCommerce | 60 | 5 | Full audit |
+| offermanwoodshop.com | WooCommerce | 53 | 5 | Full audit |
+| bobbibrown.com | Not recognised | 0 | 5 | Full audit via sitemap |
+| daelmans.com | WordPress, no store plugin found | 0 | 0 | Site-only (no score) |
+| singer.com.au | Not recognised | 0 | 0 | Site-only (no score) |
+| mightyape.co.nz | n/a | n/a | n/a | Blocked automated visitors (HTTP 403) |
+
+So 8 of 11 stores gave a full audit, 2 gave a site-only result with the score withheld, and 1 blocked us. The snippet and connectors were not tested on third-party live stores, because that needs admin access to the store. They are tested against a local test store in a real browser (events arrive, the variant change is applied, counts and verdict update) and, for the connectors, against mocked platform responses.
+
+## Honest limits
+- The audit reads public pages. It has no traffic or sales data and cannot say what an issue costs. The snippet provides that.
+- Sites that block automated visitors or render products only with JavaScript give a thinner audit, and the result says what could not be read.
+- A/B tests need real traffic. With little traffic the referee reports "keep running" instead of a winner, and it will not call a result early.
+- Experiment changes are applied in the browser after page load, so a brief flash of the original is possible.
+- Single-process in-memory rate limiting, which is right for one Railway service and not for many replicas.
+- Not yet built: AI-written explanations (the verdict text is a template today), and a hosted evaluation suite on synthetic flawed experiments.

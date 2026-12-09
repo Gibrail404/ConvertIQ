@@ -1,0 +1,106 @@
+import time
+
+from convertiq.audit import run_audit
+
+
+def test_audit_reads_a_store(store_url):
+    r = run_audit(store_url)
+    assert r["platform"] == "shopify" and r["catalog"]["products_read"] == 2 and r["pages_sampled"] == 2
+    by = {c["id"]: c for c in r["checks"]}
+    assert by["reviews"]["passed"] == 1 and by["shipping"]["passed"] == 1 and by["structured_data"]["passed"] == 1
+    assert r["score"] is not None and 0 < r["score"] < 100
+    assert any(x["check_id"] == "reviews" for x in r["recommendations"])
+
+
+def test_auth_and_isolation(client, store_url):
+    assert client.get("/v1/stores").status_code == 401
+    a = client.post("/v1/auth/signup", json={"email": "a@example.com", "password": "password123"}).json()["token"]
+    b = client.post("/v1/auth/signup", json={"email": "b@example.com", "password": "password123"}).json()["token"]
+    assert client.post("/v1/auth/signup", json={"email": "a@example.com", "password": "password123"}).status_code == 409
+    assert client.post("/v1/auth/login", json={"email": "a@example.com", "password": "wrongpass1"}).status_code == 401
+    ha, hb = {"Authorization": "Bearer " + a}, {"Authorization": "Bearer " + b}
+    sid = client.post("/v1/stores", json={"url": store_url}, headers=ha).json()["id"]
+    assert client.get(f"/v1/stores/{sid}", headers=hb).status_code == 404            # another user cannot see it
+    assert client.get(f"/v1/stores/{sid}", headers=ha).json()["audit"]["status"] == "done"
+    assert client.get(f"/v1/stores/{sid}/audit", headers=ha).json()["result"]["platform"] == "shopify"
+    assert len(client.get(f"/v1/stores/{sid}/recommendations", headers=ha).json()) >= 1
+
+
+def test_collect_is_idempotent_and_public(client, user, store_url):
+    st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
+    ev = {"key": st["public_key"], "events": [{"event_id": "e1", "visitor": "v1", "type": "pageview"}, {"event_id": "e1", "visitor": "v1", "type": "pageview"}, {"event_id": "e2", "visitor": "v1", "type": "bogus"}]}
+    import json
+    r = client.post("/v1/collect", content=json.dumps(ev), headers={"Origin": "https://some-store.com", "Content-Type": "text/plain"})
+    assert r.json()["accepted"] == 1 and r.headers["access-control-allow-origin"] == "*"
+    assert client.post("/v1/collect", content=json.dumps(ev)).json()["accepted"] == 0         # re-sent: nothing new
+    assert client.post("/v1/collect", content=json.dumps({**ev, "key": "nope"})).status_code == 404
+    assert client.get(f"/v1/stores/{st['id']}", headers=user).json()["snippet_seen"]
+
+
+def test_private_api_not_open_to_random_origins(client, user):
+    r = client.get("/v1/me", headers={**user, "Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in r.headers
+    r = client.get("/v1/me", headers={**user, "Origin": "http://localhost:3000"})
+    assert r.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_experiment_end_to_end(client, user, store_url):
+    import json, datetime as dt
+    st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
+    ex = client.post(f"/v1/stores/{st['id']}/experiments", headers=user, json={"name": "Shipping line", "path_match": "/products", "base_rate": 0.05, "rel_mde": 0.2,
+                     "changes": [{"selector": "button", "action": "text", "value": "Add to cart, free shipping"}]}).json()
+    assert client.post(f"/v1/experiments/{ex['id']}/start", headers=user).json()["status"] == "running"
+    seen = {"control": 0, "variant": 0}
+    events = []
+    for i in range(600):
+        v = f"visitor{i}"
+        a = client.get("/v1/assign", params={"key": st["public_key"], "vid": v, "path": "/products/good"}).json()["experiments"]
+        assert a[0]["id"] == ex["id"]
+        assert client.get("/v1/assign", params={"key": st["public_key"], "vid": v, "path": "/products/good"}).json()["experiments"][0]["variant"] == a[0]["variant"]
+        var = a[0]["variant"]; seen[var] += 1
+        t0 = dt.datetime.now(dt.timezone.utc).isoformat()
+        events.append({"event_id": f"x{i}", "visitor": v, "type": "exposure", "exp_id": ex["id"], "variant": var, "ts": t0})
+        if (i % 4 == 0 and var == "variant") or (i % 10 == 0 and var == "control"):
+            events.append({"event_id": f"c{i}", "visitor": v, "type": "add_to_cart", "ts": dt.datetime.now(dt.timezone.utc).isoformat()})
+    for i in range(0, len(events), 150):                      # the server takes at most 200 events per request
+        client.post("/v1/collect", content=json.dumps({"key": st["public_key"], "events": events[i:i + 150]}))
+    got = client.get(f"/v1/experiments/{ex['id']}", headers=user).json()
+    assert got["visitors"]["control"] == seen["control"] and got["visitors"]["variant"] == seen["variant"]
+    assert got["verdict"]["numbers_verified"] is True and got["verdict"]["decision"] in ("keep_running", "ship")
+    assert client.post(f"/v1/experiments/{ex['id']}/start", headers=user).status_code == 409
+    ov = client.get("/v1/overview", headers=user).json()
+    assert ov["stores"] == 1 and ov["experiments"]["running"] == 1
+
+
+def test_recommendation_approval_creates_draft_test(client, user, store_url):
+    st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
+    rec = client.get(f"/v1/stores/{st['id']}/recommendations", headers=user).json()[0]
+    out = client.post(f"/v1/recommendations/{rec['id']}/approve", headers=user).json()
+    assert out["status"] == "approved"
+    ex = client.get(f"/v1/experiments/{out['experiment_id']}", headers=user).json()
+    assert ex["status"] == "draft"                                              # approval does not start anything
+    assert client.post(f"/v1/recommendations/{rec['id']}/approve", headers=user).status_code == 409
+
+
+def test_bad_store_urls_rejected(client, user, monkeypatch):
+    monkeypatch.setenv("CONVERTIQ_ALLOW_PRIVATE_FETCH", "")
+    for bad in ["http://127.0.0.1", "ftp://x.com", "not a url", "http://169.254.169.254"]:
+        assert client.post("/v1/stores", json={"url": bad}, headers=user).status_code == 422
+
+
+def test_connector_mocked_and_secret_never_returned(client, user, store_url, monkeypatch):
+    from convertiq import connectors
+    seen = {}
+    def fake_get(url, headers=None, auth=None):
+        seen["headers"] = headers
+        if "orders.json" in url:
+            return {"orders": [{"total_price": "10.50", "currency": "USD"}, {"total_price": "20.00", "currency": "USD"}]}
+        return {"count": 7}
+    monkeypatch.setattr(connectors, "_get", fake_get)
+    st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
+    r = client.post(f"/v1/stores/{st['id']}/connect", headers=user, json={"kind": "shopify", "shop": "demo-shop.myshopify.com", "secret": "shpat_secret"})
+    assert r.status_code == 200 and r.json()["summary"] == {"orders": 2, "revenue": 30.5, "currency": "USD", "products": 7, "days": 30, "capped": False}
+    assert seen["headers"]["X-Shopify-Access-Token"] == "shpat_secret"
+    assert "shpat_secret" not in client.get(f"/v1/stores/{st['id']}", headers=user).text       # never echoed back
+    assert client.post(f"/v1/stores/{st['id']}/connect", headers=user, json={"kind": "shopify", "shop": "evil.com", "secret": "x"}).status_code == 422
+    assert client.delete(f"/v1/stores/{st['id']}/connector", headers=user).json()["ok"]

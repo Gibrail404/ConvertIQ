@@ -1,0 +1,167 @@
+"use client";
+import { use, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useSession } from "@/components/providers";
+import { SERVER, call, useApi, type AuditFull, type Experiment, type Rec, type Store } from "@/lib/api";
+import { Chip, DECISION, EmptyViz, ErrorBox, ICONS, Kpi, Loading, PageHeader, PlatformBadge, ScoreRing } from "@/components/ui";
+
+const GUIDE: Record<string, string[]> = {
+  shopify: ["In Shopify admin open Online Store, then Themes.", "Click the three dots next to your live theme, then Edit code.", "Open layout/theme.liquid and paste the snippet just before </head>. Save."],
+  woocommerce: ["In WordPress install the free plugin WPCode (or Insert Headers and Footers).", "Add a new snippet of type HTML, location Site Wide Header, and paste the snippet.", "Save and activate it."],
+  other: ["Paste the snippet just before the closing </head> tag on every page of your site.", "For custom events call window.convertiq.track('purchase', { value: 49.9 }) after an order."],
+};
+
+export default function StorePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const { session } = useSession();
+  const router = useRouter();
+  const store = useApi<Store>(session.token, `/v1/stores/${id}`, { pollMs: 3000, poll: (s) => s.audit?.status === "running" || !s.snippet_seen });
+  const audit = useApi<AuditFull>(session.token, `/v1/stores/${id}/audit`, { pollMs: 2500, poll: (a) => a.status === "running" });
+  const recs = useApi<Rec[]>(session.token, `/v1/stores/${id}/recommendations`);
+  const exps = useApi<Experiment[]>(session.token, `/v1/stores/${id}/experiments`);
+  const [tab, setTab] = useState<"shopify" | "woocommerce" | "other">("shopify");
+  const [copied, setCopied] = useState(false);
+  const [showForm, setShowForm] = useState(false);
+  const st = store.data, a = audit.data;
+  if (store.loading && !st) return <><PageHeader title="Store" lede="Loading." /><Loading what="Loading the store" /></>;
+  if (store.error || !st) return <><PageHeader title="Store" lede="" /><ErrorBox message={store.error ?? "Store not found."} onRetry={store.reload} /></>;
+  const snippet = `<script async src="${SERVER}/v1/snippet.js" data-key="${st.public_key}"></script>`;
+  const r = a?.result;
+  const running = a?.status === "running";
+  async function rerun() { await call(session.token, `/v1/stores/${id}/audit`, { method: "POST" }); audit.reload(); store.reload(); }
+  async function remove() { if (confirm("Delete this store and all its data? This cannot be undone.")) { await call(session.token, `/v1/stores/${id}`, { method: "DELETE" }); router.push("/stores"); } }
+  async function decide(rid: string, action: "approve" | "reject") { await call(session.token, `/v1/recommendations/${rid}/${action}`, { method: "POST" }); recs.reload(); exps.reload(); }
+  const sorted = r ? [...r.checks].sort((x, y) => (x.status === "pass" ? 1 : 0) - (y.status === "pass" ? 1 : 0) || y.weight - x.weight) : [];
+  return (
+    <>
+      <PageHeader title={st.name || st.host} lede={<><a href={st.url} target="_blank" rel="noreferrer">{st.host}</a> <PlatformBadge platform={st.platform} /></>}
+        action={<div className="row" style={{ marginTop: 0 }}><button type="button" className="btn" onClick={rerun} disabled={running}>{running ? "Auditing" : "Run audit again"}</button><button type="button" className="btn danger" onClick={remove}>Delete</button></div>} />
+
+      {running && <section className="panel"><Loading what="Reading the store: platform, products and product pages. This takes about 15 seconds" lines={4} /></section>}
+      {a?.status === "failed" && <ErrorBox message={a.error ?? "The audit failed."} onRetry={rerun} />}
+
+      {r && (
+        <>
+          <div className="kpis">
+            <div className="kpi"><ScoreRing score={a?.score ?? null} size={72} /><div><div className="kpi-label">Audit score</div><div className="kpi-sub">{r.coverage === "full" ? `${r.pages_sampled} product pages checked` : "Site-only: no product page could be read"}</div></div></div>
+            <Kpi tone="blue" icon={ICONS.store} value={r.catalog.products_read || "–"} label="Products read" sub={r.catalog.source ?? "from product pages"} />
+            <Kpi tone="orange" icon={ICONS.pulse} value={`${r.home.ms} ms`} label="Home page response" sub={`${Math.round(r.home.bytes / 1024)} KB of HTML`} />
+            <Kpi tone="violet" icon={ICONS.check} value={r.checks.filter((c) => c.status !== "pass").length} label="Checks to improve" sub={`of ${r.checks.length} run`} />
+          </div>
+          {r.notes.map((n) => <p key={n} className="callout">{n}</p>)}
+          <section className="panel">
+            <header className="panel-head"><div><h2>What the audit found</h2><p className="panel-hint">Each row is counted by code across the product pages that were read. Worst first.</p></div></header>
+            {sorted.map((c) => (
+              <div key={c.id} className="check-row">
+                <div><div className="t">{c.title}</div>{c.status !== "pass" && c.why && <div className="w">{c.why}</div>}
+                  {c.failing_urls.length > 0 && c.status !== "pass" && <div className="w">Example: <a href={c.failing_urls[0]} target="_blank" rel="noreferrer">{c.failing_urls[0].replace(/^https?:\/\//, "").slice(0, 60)}</a></div>}</div>
+                <div className="bar"><i className={c.status} style={{ width: `${Math.round(c.pass_rate * 100)}%` }} /></div>
+                <Chip kind={c.status === "pass" ? "good" : c.status === "warn" ? "warn" : "high"}>{c.passed} of {c.total}</Chip>
+              </div>))}
+            <p className="disclaimer">{r.limits}</p>
+          </section>
+        </>)}
+
+      <div style={{ height: 14 }} />
+      <section className="panel">
+        <header className="panel-head"><div><h2>Measure real shoppers</h2><p className="panel-hint">One line of code gives ConvertIQ real visits, add-to-cart and purchases, and lets it run approved tests on your live store.</p></div>
+          <div className="status-line"><span className={`dot ${st.snippet_seen ? "on" : "pulse"}`} />{st.snippet_seen ? `Snippet detected, ${st.events.toLocaleString()} events received` : "Waiting for the first visit with the snippet"}</div></header>
+        <div className="tabs">{(["shopify", "woocommerce", "other"] as const).map((t) => <button key={t} type="button" className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t === "other" ? "Other platforms" : t === "shopify" ? "Shopify" : "WooCommerce"}</button>)}</div>
+        <div className="code" role="region" aria-label="Snippet"><button type="button" className="btn copy" onClick={() => { navigator.clipboard?.writeText(snippet); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>{snippet}</div>
+        <ol className="howto-list">{GUIDE[tab].map((x) => <li key={x}>{x}</li>)}</ol>
+        <p className="disclaimer">The snippet stores one anonymous visitor id in the browser and collects page, add-to-cart and purchase events. It reads no names, emails or card details.</p>
+      </section>
+
+      <div style={{ height: 14 }} />
+      <Connector storeId={id} platform={st.platform} />
+      <div style={{ height: 14 }} />
+      <div className="dash-grid">
+        <section className="panel">
+          <header className="panel-head"><div><h2>Suggested tests</h2><p className="panel-hint">From the audit. Nothing runs until you approve and start it.</p></div></header>
+          {recs.loading ? <Loading lines={2} /> : !recs.data || recs.data.length === 0 ? <EmptyViz icon={ICONS.bulb} title="No suggestions yet" text="Suggestions appear when an audit finds something to improve." /> : recs.data.map((x) => (
+            <div key={x.id} className="rec"><div className="body"><h3>{x.title}</h3><p>{x.rationale}</p></div>
+              <div className="acts">{x.status === "pending" ? <><button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></> : x.experiment_id ? <Link className="btn" href={`/experiments/${x.experiment_id}`}>Open test</Link> : <Chip kind="neutral">Rejected</Chip>}</div></div>))}
+        </section>
+        <section className="panel">
+          <header className="panel-head"><div><h2>Experiments</h2><p className="panel-hint">A/B tests on this store.</p></div><button type="button" className="btn" onClick={() => setShowForm(true)}>New test</button></header>
+          {exps.loading ? <Loading lines={2} /> : !exps.data || exps.data.length === 0 ? <EmptyViz icon={ICONS.flask} title="No experiments yet" text="Approve a suggestion or create your own test." /> : (
+            <ul className="plain">{exps.data.map((x) => <li key={x.id}><Link href={`/experiments/${x.id}`}>{x.name}</Link> <Chip kind={x.status === "running" ? "open" : "neutral"}>{x.status}</Chip>{x.verdict && <Chip kind={DECISION[x.verdict.decision]?.kind ?? "neutral"}>{DECISION[x.verdict.decision]?.label}</Chip>}</li>)}</ul>)}
+        </section>
+      </div>
+      {showForm && <NewTest storeId={id} onClose={() => setShowForm(false)} onDone={(eid) => router.push(`/experiments/${eid}`)} />}
+    </>
+  );
+}
+
+function NewTest({ storeId, onClose, onDone }: { storeId: string; onClose: () => void; onDone: (id: string) => void }) {
+  const { session } = useSession();
+  const [f, setF] = useState({ name: "", hypothesis: "", path_match: "/products", selector: "button[type=submit], .single_add_to_cart_button", action: "text", value: "", primary_event: "add_to_cart", base_rate: "0.05", rel_mde: "0.15" });
+  const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
+  async function save(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try {
+      const ex = await call<Experiment>(session.token, `/v1/stores/${storeId}/experiments`, { method: "POST", body: { name: f.name, hypothesis: f.hypothesis, path_match: f.path_match, primary_event: f.primary_event, base_rate: Number(f.base_rate), rel_mde: Number(f.rel_mde), changes: [{ selector: f.selector, action: f.action, value: f.value }] } });
+      onDone(ex.id);
+    } catch (x) { setErr((x as Error).message); setBusy(false); }
+  }
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <form className="modal card form" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+        <h2>New A/B test</h2>
+        <p className="muted small">The change below is shown only to the variant group. The control group sees your store as it is.</p>
+        <div className="formgrid">
+          <label>Name<input value={f.name} onChange={set("name")} required minLength={3} placeholder="Add shipping note under the button" /></label>
+          <label>Runs on pages starting with<input value={f.path_match} onChange={set("path_match")} required /></label>
+          <label>Element to change (CSS selector)<input value={f.selector} onChange={set("selector")} required /></label>
+          <label>What to do<select value={f.action} onChange={set("action")}><option value="text">Replace its text</option><option value="html">Replace its HTML</option><option value="hide">Hide it</option><option value="css">Apply CSS</option></select></label>
+          {f.action !== "hide" && <label>New value<input value={f.value} onChange={set("value")} placeholder="Add to cart, free shipping" /></label>}
+          <label>Goal<select value={f.primary_event} onChange={set("primary_event")}><option value="add_to_cart">Add to cart</option><option value="begin_checkout">Begin checkout</option><option value="purchase">Purchase</option></select></label>
+          <label>Current goal rate<input value={f.base_rate} onChange={set("base_rate")} /><span className="muted">For example 0.05 is 5 in 100 visitors.</span></label>
+          <label>Smallest change worth detecting<input value={f.rel_mde} onChange={set("rel_mde")} /><span className="muted">0.15 means 15% better.</span></label>
+        </div>
+        <label>Why do you think this will help?<textarea value={f.hypothesis} onChange={set("hypothesis")} rows={2} maxLength={1000} /></label>
+        {err && <p role="alert" className="error-text">{err}</p>}
+        <div className="row"><button className="btn primary" type="submit" disabled={busy}>{busy ? "Saving" : "Create as draft"}</button><button className="btn" type="button" onClick={onClose}>Cancel</button></div>
+      </form>
+    </div>
+  );
+}
+
+type ConnectorInfo = { connected: boolean; kind?: string; error?: string; summary?: { orders: number; revenue: number; currency: string | null; products: number | string | null; days: number; capped: boolean } };
+
+function Connector({ storeId, platform }: { storeId: string; platform: string }) {
+  const { session } = useSession();
+  const info = useApi<ConnectorInfo>(session.token, `/v1/stores/${storeId}/connector`);
+  const [kind, setKind] = useState<"shopify" | "woocommerce">(platform === "woocommerce" ? "woocommerce" : "shopify");
+  const [f, setF] = useState({ shop: "", key: "", secret: "" });
+  const [err, setErr] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  async function connect(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try { await call(session.token, `/v1/stores/${storeId}/connect`, { method: "POST", body: { kind, ...f } }); setF({ shop: "", key: "", secret: "" }); info.reload(); }
+    catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  }
+  async function disconnect() { await call(session.token, `/v1/stores/${storeId}/connector`, { method: "DELETE" }); info.reload(); }
+  const d = info.data;
+  return (
+    <section className="panel">
+      <header className="panel-head"><div><h2>Platform connection (optional)</h2><p className="panel-hint">Read-only access to recent orders and revenue, so ConvertIQ has a baseline even before the snippet has traffic. The key is encrypted and never shown again.</p></div></header>
+      {info.loading ? <Loading lines={1} /> : d?.connected ? (
+        <>
+          {d.error ? <p className="error-text">{d.error}</p> : d.summary && <div className="stats"><div className="stat"><div className="stat-value">{d.summary.orders}{d.summary.capped ? "+" : ""}</div><div className="stat-label">Orders in the last {d.summary.days} days</div></div><div className="stat"><div className="stat-value">{d.summary.revenue.toLocaleString()} {d.summary.currency ?? ""}</div><div className="stat-label">Order value</div></div></div>}
+          <div className="row"><Chip kind="good">Connected to {d.kind}</Chip><button className="btn" type="button" onClick={disconnect}>Disconnect</button></div>
+        </>
+      ) : (
+        <form className="form" onSubmit={connect}>
+          <div className="tabs">{(["shopify", "woocommerce"] as const).map((t) => <button key={t} type="button" className={kind === t ? "on" : ""} onClick={() => setKind(t)}>{t === "shopify" ? "Shopify" : "WooCommerce"}</button>)}</div>
+          <div className="formgrid">
+            {kind === "shopify" ? <label>Store address<input value={f.shop} onChange={(e) => setF({ ...f, shop: e.target.value })} placeholder="my-store.myshopify.com" required /></label> : <label>Consumer key<input value={f.key} onChange={(e) => setF({ ...f, key: e.target.value })} placeholder="ck_..." required autoComplete="off" /></label>}
+            <label>{kind === "shopify" ? "Admin API access token (read_orders)" : "Consumer secret"}<input value={f.secret} onChange={(e) => setF({ ...f, secret: e.target.value })} type="password" placeholder={kind === "shopify" ? "shpat_..." : "cs_..."} required autoComplete="off" /></label>
+          </div>
+          {err && <p role="alert" className="error-text">{err}</p>}
+          <div><button className="btn primary" type="submit" disabled={busy}>{busy ? "Checking the key" : "Connect"}</button></div>
+        </form>)}
+    </section>
+  );
+}

@@ -1,0 +1,88 @@
+"use client";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { SIGNED_OUT_EVENT, STORAGE_KEY, authenticate, call, type Session } from "@/lib/api";
+import { ICONS, Icon, Logo } from "@/components/ui";
+
+const Ctx = createContext<{ session: Session; signOut: () => void } | null>(null);
+export function useSession() { const v = useContext(Ctx); if (!v) throw new Error("outside provider"); return v; }
+
+function Welcome({ onSave }: { onSave: (s: Session) => void }) {
+  const [mode, setMode] = useState<"login" | "signup">("signup");
+  const [email, setEmail] = useState(""); const [password, setPassword] = useState(""); const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null); const [busy, setBusy] = useState(false);
+  const signup = mode === "signup";
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError(null);
+    try { onSave(await authenticate(mode, { email: email.trim(), password, ...(signup ? { name: name.trim() } : {}) })); }
+    catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <div className="welcome">
+      <section className="hero">
+        <div className="brand-row"><Logo size={44} /><strong className="brand big">ConvertIQ</strong></div>
+        <h1>Find what is costing your store sales, then prove the fix.</h1>
+        <p className="lede">Paste any store link. ConvertIQ reads it, finds the problems that hurt conversion, and lets you test fixes with honest statistics.</p>
+        <ul className="points">
+          <li><Icon d={ICONS.store} /><span><b>Works on any store.</b> Shopify, WooCommerce and other platforms, with no install for the first audit.</span></li>
+          <li><Icon d={ICONS.flask} /><span><b>Real A/B tests.</b> One snippet runs approved tests on your live store.</span></li>
+          <li><Icon d={ICONS.check} /><span><b>No made-up numbers.</b> Every figure comes from tested code, and AI text is checked against it.</span></li>
+        </ul>
+      </section>
+      <form className="card form auth-card" onSubmit={submit}>
+        <h2>{signup ? "Create your account" : "Welcome back"}</h2>
+        {signup && <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} required maxLength={64} autoComplete="name" /></label>}
+        <label>Email<input value={email} onChange={(e) => setEmail(e.target.value)} required type="email" autoComplete="email" /></label>
+        <label>Password{signup && " (at least 8 characters)"}<input value={password} onChange={(e) => setPassword(e.target.value)} required type="password" minLength={signup ? 8 : undefined} maxLength={128} autoComplete={signup ? "new-password" : "current-password"} /></label>
+        {error && <p role="alert" className="error-text">{error}</p>}
+        <button className="btn primary" type="submit" disabled={busy}>{busy ? "Please wait" : signup ? "Create account" : "Sign in"}</button>
+        <p className="muted">{signup ? "Already have an account?" : "New here?"} <button type="button" className="linklike" onClick={() => { setMode(signup ? "login" : "signup"); setError(null); }}>{signup ? "Sign in" : "Create an account"}</button></p>
+      </form>
+    </div>
+  );
+}
+
+const NAV: [string, string, string, string][] = [
+  ["/dashboard", "Dashboard", "Numbers at a glance", ICONS.grid],
+  ["/stores", "Stores", "Add a store, run an audit", ICONS.store],
+  ["/experiments", "Experiments", "A/B tests and verdicts", ICONS.flask],
+  ["/recommendations", "Recommendations", "Suggested tests to approve", ICONS.bulb],
+  ["/settings", "Settings", "Account and install help", ICONS.gear],
+];
+
+export function Providers({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<Session | null>(null);
+  const [ready, setReady] = useState(false);
+  const path = usePathname();
+  const save = (s: Session | null) => { setSession(s); try { s ? localStorage.setItem(STORAGE_KEY, JSON.stringify(s)) : localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ } };
+  useEffect(() => {
+    try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) setSession(JSON.parse(raw)); } catch { /* ignore */ }
+    setReady(true);
+    const out = () => save(null);
+    window.addEventListener(SIGNED_OUT_EVENT, out);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, out);
+  }, []);
+  if (!ready) return <div className="boot"><span className="spinner" aria-hidden="true" /></div>;
+  if (!session) return <Welcome onSave={save} />;
+  return (
+    <Ctx.Provider value={{ session, signOut: () => { call(session.token, "/v1/auth/logout", { method: "POST" }).catch(() => undefined); save(null); } }}>
+      <div className="app">
+        <aside className="sidebar">
+          <div className="brand-row"><Logo size={36} /><div><strong className="brand">ConvertIQ</strong><div className="brand-sub">Conversion intelligence</div></div></div>
+          <nav aria-label="Main">
+            <div className="nav-group">
+              {NAV.map(([href, label, hint, icon]) => (
+                <Link key={href} href={href} className={path.startsWith(href) ? "active" : ""}>
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+                  <span className="nav-text">{label}<span className="nav-hint" aria-hidden="true">{hint}</span></span>
+                </Link>))}
+            </div>
+          </nav>
+          <div className="who"><span title={session.email}>{session.name}</span><button type="button" className="linklike" onClick={() => { call(session.token, "/v1/auth/logout", { method: "POST" }).catch(() => undefined); save(null); }}>Sign out</button></div>
+        </aside>
+        <main>{children}</main>
+      </div>
+    </Ctx.Provider>
+  );
+}
