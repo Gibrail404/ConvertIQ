@@ -216,3 +216,12 @@ main { width:100%; }
 .preview-modal { width:min(1100px,96vw); height:90vh; display:flex; flex-direction:column; padding:14px; gap:10px; } .preview-bar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; } .preview-bar > div:first-child { flex:1; min-width:220px; } .preview-bar h2 { margin:0; font-size:16px; } .preview-box { flex:1; min-height:0; overflow:hidden; border:1px solid var(--line); border-radius:12px; background:#fff; } .preview-frame { display:block; border:0; background:#fff; transform-origin:0 0; }
 .select { border:1px solid var(--line); background:var(--panel); color:inherit; border-radius:999px; padding:6px 12px; font:inherit; font-size:13px; }
 .table-wrap { overflow-x:auto; } .table { width:100%; border-collapse:collapse; font-size:13.5px; } .table th { text-align:left; font-size:12px; color:var(--muted); font-weight:600; padding:8px 10px; border-bottom:1px solid var(--line); } .table td { padding:10px; border-bottom:1px solid var(--line); } .table .num { text-align:right; }
+
+.plat-marquee { margin-top:28px; max-width:100%; overflow:hidden; } .plat-title { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:0 0 10px; } .plat-note { font-size:12.5px; color:var(--muted); margin:10px 0 0; }
+.marq-row { overflow:hidden; margin-bottom:8px; -webkit-mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent); mask-image:linear-gradient(90deg,transparent,#000 8%,#000 92%,transparent); }
+.marq-track { display:flex; width:max-content; animation:marq 48s linear infinite; } .marq-row.rev .marq-track { animation-direction:reverse; animation-duration:56s; } .marq-row:hover .marq-track { animation-play-state:paused; }
+.marq-track ul { display:flex; gap:8px; margin:0; padding:0 4px; list-style:none; } @keyframes marq { to { transform:translateX(-50%); } }
+.plat-chip { display:inline-flex; align-items:center; gap:8px; padding:7px 14px 7px 10px; border:1px solid var(--line); border-radius:999px; background:rgba(255,255,255,.04); font-size:13.5px; white-space:nowrap; }
+.plat-mono { display:inline-grid; place-items:center; width:18px; height:18px; border-radius:5px; font:700 11px/1 system-ui; font-style:normal; color:#0b1220; }
+@media (prefers-reduced-motion: reduce) { .marq-track { animation:none; } .marq-row { overflow-x:auto; } }
+.hero { min-width:0; }
