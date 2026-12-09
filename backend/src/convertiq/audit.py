@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 
 from . import catalog as cat
-from .platform import detect
+from .platform import LABEL, Detection, detect
 from .safefetch import FetchError, Page, fetch, normalise_store_url
 
 REVIEW_WIDGETS = ("judge.me", "judgeme", "yotpo", "loox", "stamped.io", "okendo", "trustpilot", "reviews.io", "bazaarvoice", "feefo", "ali-reviews", "shopify-product-reviews", "woocommerce-reviews", "comment-form-rating")
@@ -124,15 +124,19 @@ def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
     if len(name) < 2 or "://" in name or name.lower().startswith("just another"):
         name = base.netloc.removeprefix("www.")
     products: list[cat.Product] = []
-    try:
-        if det.platform == "shopify":
-            products = cat.shopify_products(origin)
-        elif det.platform in ("woocommerce", "wordpress"):
-            products = cat.woo_products(origin)
-        elif det.platform == "magento":
-            products = cat.magento_products(origin)
-    except FetchError:
-        pass
+    readers = {"shopify": cat.shopify_products, "woocommerce": cat.woo_products, "wordpress": cat.woo_products, "magento": cat.magento_products}
+    first = readers.get(det.platform)
+    for fn in ([first] if first else []) + [f for f in (cat.shopify_products, cat.woo_products, cat.magento_products) if f is not first]:
+        try:
+            products = fn(origin)
+        except FetchError:
+            products = []
+        if products:
+            break
+    if products:                       # the catalog API tells us the platform for sure, even when the page markup did not
+        src = {"shopify products.json": "shopify", "woocommerce store api": "woocommerce", "magento graphql": "magento"}.get(products[0].source)
+        if src and det.platform != src:
+            det = Detection(src, LABEL.get(src, src), det.signals + [products[0].source])
     catalog_source = products[0].source if products else None
     if det.platform in ("shopify", "woocommerce", "magento") and not products:
         notes.append("The public product list was not available (the store may have turned it off), so product pages were found from the sitemap and home page instead.")

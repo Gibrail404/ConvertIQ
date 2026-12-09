@@ -43,7 +43,7 @@ def gemini_llm(api_key: str, model: str, fallback: str = "gemini-3.5-flash-lite"
                            headers={"x-goog-api-key": api_key, "content-type": "application/json"}, timeout=90,
                            json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "tools": tools,
                                  "generationConfig": {"temperature": 0.3}})
-            if r.status_code in (404, 400) and m != fallback:
+            if r.status_code in (404, 400, 429, 503) and m != fallback:
                 continue
             r.raise_for_status()
             return r.json()

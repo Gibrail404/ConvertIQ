@@ -185,3 +185,13 @@ def test_magento_detected_and_catalog_read(monkeypatch):
     monkeypatch.setattr(cat, "_json", lambda url: {"data": {"products": {"items": [item]}}})
     p = cat.magento_products("https://x.test")[0]
     assert (p.url, p.price, p.currency, p.images, p.rating, p.description_words, p.in_stock) == ("https://x.test/shoe-1.html", 1499.0, "INR", 2, 4.0, 3, True)
+
+
+def test_platform_is_never_unknown():
+    from convertiq.platform import detect
+    assert detect("<html><body>hi</body></html>", {}).platform == "custom"
+    assert detect("<script id='__NEXT_DATA__'></script>", {}).label == "Custom store (Next.js)"
+    assert detect("<html>/on/demandware.store/Sites-x</html>", {}).platform == "salesforce"
+    assert detect("<html><p>vtex</p>", {}).platform == "custom"                         # one stray word is not enough
+    assert detect("<html>x</html>", {"X-Vtex-Cache": "hit"}).platform == "vtex"
+    assert detect("<link href='/wp-content/x.css'>", {}).platform == "wordpress"

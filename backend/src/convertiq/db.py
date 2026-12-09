@@ -43,7 +43,7 @@ class Store(Base):
     url: Mapped[str] = mapped_column(String(500))
     host: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(200), default="")
-    platform: Mapped[str] = mapped_column(String(40), default="unknown")
+    platform: Mapped[str] = mapped_column(String(40), default="custom")
     public_key: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
     created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)

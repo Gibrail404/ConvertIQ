@@ -68,7 +68,7 @@ export function Spark({ values, color = "var(--accent)" }: { values: number[]; c
 }
 export const PLATFORM_TONE: Record<string, string> = { shopify: "#95bf47", woocommerce: "#9b5c8f", bigcommerce: "#34313f", magento: "#f26322", wix: "#0c6efc", squarespace: "#222", unknown: "#8a96ad", wordpress: "#21759b", prestashop: "#df0067" };
 export function PlatformBadge({ platform }: { platform: string }) {
-  const label = ({ shopify: "Shopify", woocommerce: "WooCommerce", bigcommerce: "BigCommerce", magento: "Magento", wix: "Wix", squarespace: "Squarespace", wordpress: "WordPress", prestashop: "PrestaShop" } as Record<string, string>)[platform] ?? "Checking platform";
+  const label = ({ shopify: "Shopify", woocommerce: "WooCommerce", bigcommerce: "BigCommerce", magento: "Magento", wix: "Wix", squarespace: "Squarespace", wordpress: "WordPress", prestashop: "PrestaShop", salesforce: "Salesforce Commerce", sap: "SAP Commerce", vtex: "VTEX", shopware: "Shopware", opencart: "OpenCart", webflow: "Webflow", ecwid: "Ecwid", shoplazza: "Shoplazza", shopline: "Shopline", nopcommerce: "nopCommerce", commercetools: "commercetools", godaddy: "GoDaddy", weebly: "Weebly", drupal: "Drupal", craft: "Craft CMS" } as Record<string, string>)[platform] ?? "Custom store";
   return <span className="plat"><i style={{ background: PLATFORM_TONE[platform] ?? PLATFORM_TONE.unknown }} />{label}</span>;
 }
 export const DECISION: Record<string, { label: string; kind: "good" | "warn" | "high" | "open" | "neutral" }> = {
