@@ -230,3 +230,7 @@ main { width:100%; }
 .credit-warn { font-style:normal; font-size:11px; font-weight:700; padding:1px 8px; border-radius:999px; width:fit-content; margin-top:3px; } .credit-warn.y { background:rgba(245,185,66,.16); color:#f5b942; } .credit-warn.r { background:rgba(239,91,91,.16); color:#ef5b5b; }
 .credit.yellow { background:rgba(245,185,66,.06); } .credit.red { background:rgba(239,91,91,.07); }
 @media (max-width:860px) { .credit { border:0; padding:0; margin:0 8px 0 0; } .credit-text small { display:none; } }
+
+.plat-chip { padding:10px 20px 10px 12px !important; gap:12px !important; font-size:16px !important; font-weight:600; background:#fff !important; color:#0b1220 !important; border-color:transparent !important; } .plat-chip img { width:30px; height:30px; object-fit:contain; } .marq-row { margin-bottom:12px !important; } .marq-track { animation-duration:60s !important; } .marq-row.rev .marq-track { animation-duration:70s !important; } .plat-title { font-size:13px !important; }
+
+.brand-filter { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); }

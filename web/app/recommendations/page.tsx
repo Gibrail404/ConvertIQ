@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useSession } from "@/components/providers";
 import { useState } from "react";
 import { PreviewModal } from "@/components/preview";
+import { BrandFilter, inBrand, useBrandFilter } from "@/components/brand-filter";
 import { call, useApi, type Rec } from "@/lib/api";
 import { Chip, EmptyViz, ErrorBox, ICONS, Loading, PageHeader } from "@/components/ui";
 
@@ -11,10 +12,12 @@ export default function Recommendations() {
   const { data, error, loading, reload } = useApi<Rec[]>(session.token, "/v1/recommendations");
   async function decide(id: string, action: "approve" | "reject") { await call(session.token, `/v1/recommendations/${id}/${action}`, { method: "POST" }); reload(); }
   const [previewRec, setPreviewRec] = useState<Rec | null>(null);
-  const pending = (data ?? []).filter((r) => r.status === "pending"), done = (data ?? []).filter((r) => r.status !== "pending");
+  const [brand, setBrand] = useBrandFilter();
+  const shown = (data ?? []).filter((r) => inBrand(r, brand, data ?? []));
+  const pending = shown.filter((r) => r.status === "pending"), done = shown.filter((r) => r.status !== "pending");
   return (
     <>
-      <PageHeader title="Recommendations" lede="Tests suggested by the audits. Approving creates a draft test. Nothing changes on your store until you also start it." />
+      <PageHeader title="Recommendations" lede="Tests suggested by the audits. Approving creates a draft test. Nothing changes on your store until you also start it." action={<BrandFilter items={data ?? []} value={brand} onChange={setBrand} />} />
       {loading && !data ? <Loading what="Loading suggestions" /> : error ? <ErrorBox message={error} onRetry={reload} /> : !data || data.length === 0 ? (
         <section className="panel"><EmptyViz icon={ICONS.bulb} title="No suggestions yet" text="Audit a store and the issues found turn into suggested tests here." href="/stores" cta="Audit a store" /></section>
       ) : (

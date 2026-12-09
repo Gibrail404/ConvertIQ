@@ -191,7 +191,7 @@ def test_magento_detected_and_catalog_read(monkeypatch):
 def test_platform_is_never_unknown():
     from convertiq.platform import detect
     assert detect("<html><body>hi</body></html>", {}).platform == "custom"
-    assert detect("<script id='__NEXT_DATA__'></script>", {}).label == "Custom store (Next.js)"
+    assert detect("<script id='__NEXT_DATA__'></script>", {}).label == "Custom-built store"
     assert detect("<html>/on/demandware.store/Sites-x</html>", {}).platform == "salesforce"
     assert detect("<html><p>vtex</p>", {}).platform == "custom"                         # one stray word is not enough
     assert detect("<html>x</html>", {"X-Vtex-Cache": "hit"}).platform == "vtex"

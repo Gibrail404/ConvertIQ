@@ -4,7 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SIGNED_OUT_EVENT, STORAGE_KEY, authenticate, call, useApi, type Session, type Usage } from "@/lib/api";
 import { ICONS, Icon, Logo } from "@/components/ui";
-import { PLATFORMS, type Platform } from "@/lib/platforms";
+import { PLATFORMS } from "@/lib/platforms";
+
+const MARQUEE = PLATFORMS.filter((p) => p.logo);
 
 const Ctx = createContext<{ session: Session; signOut: () => void } | null>(null);
 export function useSession() { const v = useContext(Ctx); if (!v) throw new Error("outside provider"); return v; }
@@ -26,7 +28,7 @@ function Welcome({ onSave }: { onSave: (s: Session) => void }) {
         <h1>Find what is costing your store sales, then prove the fix.</h1>
         <p className="lede">Paste any store link. ConvertIQ reads it, finds the problems that hurt conversion, and lets you test fixes with honest statistics.</p>
         <ul className="points">
-          <li><Icon d={ICONS.store} /><span><b>Works on any store.</b> {PLATFORMS.length - 1}+ platforms named, and any custom-built store, with no install for the first audit.</span></li>
+          <li><Icon d={ICONS.store} /><span><b>Works on any store.</b> {PLATFORMS.length}+ platforms named, and custom-built stores too, with no install for the first audit.</span></li>
           <li><Icon d={ICONS.flask} /><span><b>Real A/B tests.</b> One snippet runs approved tests on your live store.</span></li>
           <li><Icon d={ICONS.check} /><span><b>No made-up numbers.</b> Every figure comes from tested code, and AI text is checked against it.</span></li>
         </ul>
@@ -34,10 +36,10 @@ function Welcome({ onSave }: { onSave: (s: Session) => void }) {
           <p className="plat-title">Platforms we serve</p>
           {[0, 1].map((row) => (
             <div key={row} className={`marq-row ${row ? "rev" : ""}`}>
-              <div className="marq-track">{[0, 1].map((dup) => <ul key={dup} aria-hidden={dup === 1}>{(row ? [...PLATFORMS].reverse() : PLATFORMS).map((p) => <li key={p.name} className="plat-chip"><PlatMark p={p} />{p.name}</li>)}</ul>)}</div>
+              <div className="marq-track">{[0, 1].map((dup) => <ul key={dup} aria-hidden={dup === 1}>{(row ? [...MARQUEE].reverse() : MARQUEE).map((p) => <li key={p.name} className="plat-chip"><img src={`/platforms/${p.logo}.svg`} alt="" width={30} height={30} loading="lazy" />{p.name}</li>)}</ul>)}</div>
             </div>
           ))}
-          <p className="plat-note">Detected from the page and the public catalog. If a store is built from scratch, we say so, and still audit it.</p>
+          <p className="plat-note">Detected from the page and the public catalog. A store built from scratch is audited too.</p>
         </div>
       </section>
       <form className="card form auth-card" onSubmit={submit}>
@@ -96,12 +98,6 @@ export function Providers({ children }: { children: ReactNode }) {
       </div>
     </Ctx.Provider>
   );
-}
-
-function PlatMark({ p }: { p: Platform }) {
-  return p.icon
-    ? <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{ fill: p.color }}><path d={p.icon.path} /></svg>
-    : <i className="plat-mono" style={{ background: p.color }} aria-hidden="true">{p.name.replace(/[^A-Za-z]/g, "").slice(0, 1).toUpperCase()}</i>;
 }
 
 /** Small ring in the sidebar: AI agent runs left this month (or "own key"). Turns yellow when low and red when almost out or out. */

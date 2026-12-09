@@ -31,11 +31,6 @@ LABEL = {"shopify": "Shopify", "woocommerce": "WooCommerce", "bigcommerce": "Big
          "wordpress": "WordPress", "salesforce": "Salesforce Commerce Cloud", "sap": "SAP Commerce", "vtex": "VTEX", "shopware": "Shopware", "opencart": "OpenCart", "webflow": "Webflow",
          "ecwid": "Ecwid", "shoplazza": "Shoplazza", "shopline": "Shopline", "nopcommerce": "nopCommerce", "commercetools": "commercetools", "godaddy": "GoDaddy Websites", "weebly": "Weebly",
          "drupal": "Drupal", "craft": "Craft CMS", "custom": "Custom store"}
-# front-end frameworks: when no commerce platform shows, a store is still identified as custom-built on one of these
-FRAMEWORKS = [("Next.js", ("__next_data__", "/_next/static", "x-powered-by: next.js")), ("Nuxt", ("__nuxt", "/_nuxt/")), ("Gatsby", ("___gatsby", "gatsby-")), ("Remix", ("__remixcontext",)),
-              ("Astro", ("astro-island", "/_astro/")), ("Angular", ("ng-version",)), ("Vue", ("data-v-app", "vue.runtime", "__vue")), ("React", ("data-reactroot", "react-dom", "id=\"root\"")),
-              ("Laravel", ("laravel_session", "x-powered-by: php")), ("Django", ("csrfmiddlewaretoken",)), ("Rails", ("csrf-param", "x-runtime")), ("ASP.NET", ("__viewstate", "x-aspnet-version", "x-powered-by: asp.net"))]
-
 
 @dataclass
 class Detection:
@@ -61,6 +56,5 @@ def detect(html: str, headers: dict[str, str]) -> Detection:
     if best == "custom" and "wp-content" in low:
         best, best_hits = "wordpress", ["wp-content"]
     if best == "custom":
-        fw = next((n for n, keys in FRAMEWORKS if any(k in low or k in hdr_text for k in keys)), None)
-        return Detection("custom", f"Custom store ({fw})" if fw else "Custom-built store", [fw] if fw else [])
+        return Detection("custom", "Custom-built store", [])        # no platform shown: the front-end framework is not what the owner means by "platform"
     return Detection(best, LABEL.get(best, best.title()), best_hits)
