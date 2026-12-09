@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import datetime as dt
 import re
 import secrets
@@ -99,6 +100,7 @@ def create_app() -> FastAPI:
             try:
                 resp = await call_next(request)
             except Exception:
+                logging.getLogger("convertiq").exception("Unhandled error on %s %s", request.method, request.url.path)
                 resp = JSONResponse({"detail": "Something went wrong on our side."}, status_code=500)
         if allow:
             resp.headers["Access-Control-Allow-Origin"] = allow
