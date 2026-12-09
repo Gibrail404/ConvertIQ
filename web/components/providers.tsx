@@ -2,7 +2,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { SIGNED_OUT_EVENT, STORAGE_KEY, authenticate, call, type Session } from "@/lib/api";
+import { SIGNED_OUT_EVENT, STORAGE_KEY, authenticate, call, useApi, type Session, type Usage } from "@/lib/api";
 import { ICONS, Icon, Logo } from "@/components/ui";
 import { PLATFORMS, type Platform } from "@/lib/platforms";
 
@@ -89,6 +89,7 @@ export function Providers({ children }: { children: ReactNode }) {
                 </Link>))}
             </div>
           </nav>
+          <CreditMeter token={session.token} path={path} />
           <div className="who"><span title={session.email}>{session.name}</span><button type="button" className="linklike" onClick={() => { call(session.token, "/v1/auth/logout", { method: "POST" }).catch(() => undefined); save(null); }}>Sign out</button></div>
         </aside>
         <main>{children}</main>
@@ -101,4 +102,25 @@ function PlatMark({ p }: { p: Platform }) {
   return p.icon
     ? <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{ fill: p.color }}><path d={p.icon.path} /></svg>
     : <i className="plat-mono" style={{ background: p.color }} aria-hidden="true">{p.name.replace(/[^A-Za-z]/g, "").slice(0, 1).toUpperCase()}</i>;
+}
+
+/** Small ring in the sidebar: AI agent runs left this month (or "own key"). Turns yellow when low and red when almost out or out. */
+function CreditMeter({ token, path }: { token: string; path: string }) {
+  const { data: u } = useApi<Usage>(token, `/v1/usage?p=${encodeURIComponent(path)}`, { pollMs: 60000 });
+  if (!u) return null;
+  const own = u.mode === "own", frac = own ? 1 : u.limit ? u.remaining / u.limit : 0;
+  const level = own ? "ok" : !u.agent_available ? "off" : u.remaining === 0 || frac <= 0.1 ? "red" : frac <= 0.3 ? "yellow" : "ok";
+  const color = { ok: "#34d3b4", yellow: "#f5b942", red: "#ef5b5b", off: "#8a96ad" }[level];
+  const C = 2 * Math.PI * 14;
+  return (
+    <Link href="/settings" className={`credit ${level}`} title={own ? "Using your own Gemini key. Google bills that key, not ConvertIQ." : `AI agent runs left this month. Resets ${u.resets}.`}>
+      <svg viewBox="0 0 36 36" width="38" height="38" aria-hidden="true"><circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,.12)" strokeWidth="4" /><circle cx="18" cy="18" r="14" fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} transform="rotate(-90 18 18)" /><text x="18" y="22" textAnchor="middle" fontSize="11" fontWeight="700" fill={color}>{own ? "\u221e" : u.remaining}</text></svg>
+      <span className="credit-text">
+        <b>{own ? "Own API key" : u.agent_available ? `${u.remaining} of ${u.limit} runs left` : "AI agent is off"}</b>
+        <small>{own ? `ends ${u.key_last4 ?? ""}, ${u.own_key_runs} runs this month` : "AI agent runs this month"}</small>
+        {level === "yellow" && <em className="credit-warn y">Running low</em>}
+        {level === "red" && <em className="credit-warn r">{u.remaining === 0 ? "Out of runs. Add your key" : "Almost out"}</em>}
+      </span>
+    </Link>
+  );
 }

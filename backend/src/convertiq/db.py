@@ -133,3 +133,23 @@ def make_engine(url: str):
 def make_sessionmaker(engine) -> sessionmaker:
     Base.metadata.create_all(engine)
     return sessionmaker(engine, expire_on_commit=False)
+
+
+class UserSecret(Base):
+    """A user's own LLM key, encrypted. A separate table so existing databases need no column changes."""
+    __tablename__ = "user_secrets"
+    user_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    llm_key_enc: Mapped[str] = mapped_column(Text)
+    llm_key_last4: Mapped[str] = mapped_column(String(8), default="")
+    llm_model: Mapped[str] = mapped_column(String(80), default="")
+    updated: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
+class AgentRun(Base):
+    """One finished AI agent run, used to meter the shared key's monthly allowance."""
+    __tablename__ = "agent_runs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    store_id: Mapped[str] = mapped_column(String(32), default="")
+    own_key: Mapped[bool] = mapped_column(Boolean, default=False)
+    ts: Mapped[dt.datetime] = mapped_column(DateTime, default=now, index=True)

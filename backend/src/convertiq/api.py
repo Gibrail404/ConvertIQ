@@ -20,7 +20,7 @@ from . import agent as agent_mod, preview as preview_mod, auth, connectors, refe
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
-from .db import Audit, Event, Experiment, Recommendation, Session as DbSession, Store, User, make_engine, make_sessionmaker, new_id, now
+from .db import AgentRun, Audit, Event, Experiment, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
 from .safefetch import FetchError
 
 PUBLIC_PREFIXES = ("/v1/collect", "/v1/assign", "/v1/snippet.js")
@@ -79,6 +79,11 @@ class ConnectIn(BaseModel):
     shop: str = Field(default="", max_length=255)
     secret: str = Field(default="", max_length=500)
     key: str = Field(default="", max_length=200)
+
+
+class KeyBody(BaseModel):
+    api_key: str = Field(min_length=20, max_length=200)
+    model: str = Field(default="", max_length=80)
 
 
 def create_app() -> FastAPI:
@@ -143,6 +148,35 @@ def create_app() -> FastAPI:
     def health():
         return {"ok": True}
 
+    @app.get("/v1/usage")
+    def usage(s=Depends(db), user: User = Depends(current_user)):
+        return usage_for(s, user.id)
+
+    @app.put("/v1/settings/llm-key")
+    def save_llm_key(body: KeyBody, request: Request, s=Depends(db), user: User = Depends(current_user)):
+        if not limiter.allow("key:" + user.id, 10, 3600):
+            raise HTTPException(429, "Too many attempts. Try again in an hour.")
+        key = body.api_key.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{20,200}", key):
+            raise HTTPException(422, "That does not look like an API key.")
+        ok, why = (app.state.key_check or agent_mod.check_gemini_key)(key)
+        if not ok:
+            raise HTTPException(422, why)
+        sec = s.get(UserSecret, user.id)
+        if sec:
+            sec.llm_key_enc, sec.llm_key_last4, sec.llm_model, sec.updated = auth.encrypt(key), key[-4:], body.model.strip(), now()
+        else:
+            s.add(UserSecret(user_id=user.id, llm_key_enc=auth.encrypt(key), llm_key_last4=key[-4:], llm_model=body.model.strip()))
+        s.commit()
+        return usage_for(s, user.id)
+
+    @app.delete("/v1/settings/llm-key")
+    def delete_llm_key(s=Depends(db), user: User = Depends(current_user)):
+        sec = s.get(UserSecret, user.id)
+        if sec:
+            s.delete(sec); s.commit()
+        return usage_for(s, user.id)
+
     @app.get("/v1/meta")
     def meta():
         return {"version": "0.2.0", "llm_configured": bool(cfg.gemini_api_key), "snippet_url": f"{cfg.public_api_url}/v1/snippet.js"}
@@ -200,6 +234,22 @@ def create_app() -> FastAPI:
 
     llm = agent_mod.gemini_llm(cfg.gemini_api_key, cfg.gemini_model) if cfg.gemini_api_key else None
     app.state.llm_override = None
+    app.state.key_check = None            # tests replace this; by default a key is checked against Google's models list
+
+    def month_start() -> dt.datetime:
+        n = now()
+        return n.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    def usage_for(s, user_id: str) -> dict[str, Any]:
+        sec = s.get(UserSecret, user_id)
+        used = s.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.user_id == user_id, AgentRun.ts >= month_start(), AgentRun.own_key == False)) or 0   # noqa: E712
+        own_runs = s.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.user_id == user_id, AgentRun.ts >= month_start(), AgentRun.own_key == True)) or 0   # noqa: E712
+        ms = month_start()
+        reset = (ms.replace(year=ms.year + 1, month=1) if ms.month == 12 else ms.replace(month=ms.month + 1)).date().isoformat()
+        limit = cfg.free_agent_runs
+        return {"mode": "own" if sec else "shared", "agent_available": bool(sec) or llm is not None or app.state.llm_override is not None,
+                "limit": limit, "used": used, "remaining": max(0, limit - used), "own_key_runs": own_runs, "key_last4": sec.llm_key_last4 if sec else None,
+                "model": (sec.llm_model if sec and sec.llm_model else cfg.gemini_model), "resets": reset}
 
     def do_audit(store_id: str, audit_id: str):
         s = SessionLocal()
@@ -213,12 +263,23 @@ def create_app() -> FastAPI:
                     st.name = res["name"]
                 s.query(Recommendation).filter(Recommendation.store_id == st.id, Recommendation.status == "pending").delete()
                 recs = res["recommendations"]
-                use = app.state.llm_override or llm
+                use, own, diag = app.state.llm_override, False, []
+                if use is None:
+                    sec = s.get(UserSecret, st.user_id)
+                    key = auth.decrypt(sec.llm_key_enc) if sec else None
+                    if key:
+                        use, own = agent_mod.gemini_llm(key, sec.llm_model or cfg.gemini_model), True
+                    elif llm is not None:
+                        if usage_for(s, st.user_id)["remaining"] > 0:
+                            use = llm
+                        else:
+                            diag.append("No AI agent credits left this month. Add your own Gemini key in Settings, or wait for the monthly reset.")
                 if use is not None and res["pages_sampled"]:
-                    diag: list[str] = []
                     got = agent_mod.run_agent(res, use, st.host, diag=diag)
                     recs = got or recs
-                    a.result = {**a.result, "agent": {"used": bool(got), "diagnostics": diag[:6]}}
+                    if got and app.state.llm_override is None:
+                        s.add(AgentRun(id=new_id("run"), user_id=st.user_id, store_id=st.id, own_key=own))
+                a.result = {**a.result, "agent": {"used": bool(got) if (use is not None and res["pages_sampled"]) else False, "diagnostics": diag[:6]}}
                 missing = [r["check_id"] for r in recs if not (r["evidence"] or {}).get("change")]
                 pool = [p["url"] for r in recs for p in (r["evidence"] or {}).get("pages", [])] + [u for r in recs for u in (r["evidence"] or {}).get("examples", [])]
                 defaults = preview_mod.default_changes(missing, list(dict.fromkeys(pool))) if missing else {}

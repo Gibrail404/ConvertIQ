@@ -176,3 +176,14 @@ def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5
                 ev["change"] = ch
         recs.append({"check_id": cid, "title": title[:200], "rationale": why, "test": test, "severity": sev, "evidence": ev})
     return recs
+
+
+def check_gemini_key(key: str) -> tuple[bool, str]:
+    """Ask Google for one model name. It costs nothing and proves the key is real, without sending any store data."""
+    try:
+        r = httpx.get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", headers={"x-goog-api-key": key}, timeout=15)
+    except httpx.HTTPError:
+        return False, "Could not reach Google to check the key. Try again."
+    if r.status_code == 200:
+        return True, ""
+    return False, "Google did not accept this key. Check that it is a Gemini API key from Google AI Studio and that it is active."

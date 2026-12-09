@@ -207,3 +207,19 @@ def test_every_visual_recommendation_gets_a_preview(client, user, store_url):
     assert client.get(f"/v1/preview/{r['id']}?view=after").status_code == 200
     ex = client.post(f"/v1/recommendations/{r['id']}/approve", headers=user).json()["experiment_id"]
     assert client.get(f"/v1/experiments/{ex}", headers=user).json()["changes"] == []      # placeholder wording never goes live
+
+
+def test_own_key_and_agent_credits(client, user, store_url):
+    import json
+    client.app.state.key_check = lambda k: (k.startswith("AIza"), "bad key")
+    u0 = client.get("/v1/usage", headers=user).json()
+    assert u0["mode"] == "shared" and u0["remaining"] == u0["limit"]
+    assert client.put("/v1/settings/llm-key", json={"api_key": "x" * 30}, headers=user).status_code == 422          # rejected by the check
+    assert "AIza" not in json.dumps(client.get("/v1/usage", headers=user).json())
+    key = "AIza" + "a" * 35
+    r1 = client.put("/v1/settings/llm-key", json={"api_key": key}, headers=user)
+    assert r1.status_code == 200, r1.text
+    u1 = r1.json()
+    assert u1["mode"] == "own" and u1["key_last4"] == key[-4:] and key not in json.dumps(u1)
+    assert client.delete("/v1/settings/llm-key", headers=user).json()["mode"] == "shared"
+    assert client.get("/v1/usage").status_code == 401
