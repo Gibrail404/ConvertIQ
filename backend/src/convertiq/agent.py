@@ -16,7 +16,7 @@ from typing import Any, Callable
 import httpx
 from bs4 import BeautifulSoup
 
-from .preview import selector_matches, valid_change
+from .preview import pick, selector_matches, valid_change
 from .referee import guard
 from .safefetch import FetchError, fetch
 
@@ -63,7 +63,7 @@ def _elements(soup) -> list[dict[str, str]]:
     out, seen = [], set()
     for el in soup.select("h1, button, form, [class*=price], [class*=description], [class*=review], [class*=shipping], [type=submit]"):
         sel = _selector(el)
-        if sel in seen or len(out) >= 24:
+        if sel in seen or len(out) >= 24 or pick(soup, sel) is not el:     # only elements that show on desktop, and that the selector reaches first
             continue
         seen.add(sel)
         out.append({"selector": sel, "text": el.get_text(" ", strip=True)[:70]})

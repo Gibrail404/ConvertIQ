@@ -162,3 +162,12 @@ def test_preview_approve_and_per_store_metrics(client, user, store_url):
     one = client.get(f"/v1/overview?days=30&store_id={st['id']}", headers=user).json()
     assert one["scope"] == st["id"] and len(one["audits"]) == 1 and len(one["by_store"]) == 1
     assert client.get("/v1/overview?store_id=st_nope", headers=user).status_code == 404
+
+
+def test_visibility_guess():
+    from bs4 import BeautifulSoup
+    from convertiq.preview import likely_visible, pick
+    soup = BeautifulSoup('<div class="px-5 md:hidden"><div class="hidden md:block"><button class="x">a</button></div></div>'
+                         '<div class="hidden md:block"><button class="x">b</button></div><button class="x" hidden>c</button>', "lxml")
+    assert [likely_visible(b) for b in soup.select("button")] == [False, True, False]
+    assert pick(soup, "button.x").get_text() == "b"

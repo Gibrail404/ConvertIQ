@@ -42,11 +42,41 @@ def valid_change(ch: Any) -> dict[str, Any] | None:
     return {"selector": sel, "action": act, "value": val, "page_url": str(ch.get("page_url", ""))}
 
 
-def apply_change(soup: BeautifulSoup, ch: dict[str, Any]) -> bool:
+_SHOW = re.compile(r"^(?:(?:sm|md|lg|xl|2xl):)?(?:block|flex|grid|inline|inline-block|inline-flex|contents|table)$")
+_HIDE = re.compile(r"^(?:(?:sm|md|lg|xl|2xl):)?(?:hidden|invisible|sr-only|opacity-0)$")
+
+
+def likely_visible(el) -> bool:
+    """Best guess, from markup alone, that an element shows on a desktop screen (the preview renders at 1280px).
+    Rejects hidden attributes, inline display:none, aria-hidden, and Tailwind-style classes: `hidden` without a
+    breakpoint show-class, or `md:hidden` / `lg:hidden` (hidden on desktop)."""
+    node = el
+    while node is not None and getattr(node, "name", None) and node.name not in ("[document]", "html"):
+        if node.has_attr("hidden") or node.get("aria-hidden") == "true" or node.name in ("template", "dialog"):
+            return False
+        if re.search(r"display\s*:\s*none|visibility\s*:\s*hidden", node.get("style", "") or "", re.I):
+            return False
+        cls = node.get("class") or []
+        if any(c in ("sr-only", "invisible") for c in cls):
+            return False
+        if "hidden" in cls and not any(_SHOW.match(c) and ":" in c for c in cls):
+            return False
+        if any(c in ("sm:hidden", "md:hidden", "lg:hidden", "xl:hidden") for c in cls):
+            return False
+        node = node.parent
+    return True
+
+
+def pick(soup: BeautifulSoup, selector: str):
+    """First element matching the selector that is likely visible, else None."""
     try:
-        el = soup.select_one(ch["selector"])
+        return next((e for e in soup.select(selector) if likely_visible(e)), None)
     except Exception:
-        return False
+        return None
+
+
+def apply_change(soup: BeautifulSoup, ch: dict[str, Any]) -> bool:
+    el = pick(soup, ch["selector"])
     if el is None:
         return False
     act, val = ch["action"], ch.get("value", "")
@@ -68,7 +98,7 @@ def apply_change(soup: BeautifulSoup, ch: dict[str, Any]) -> bool:
 def selector_matches(page_url: str, selector: str) -> bool:
     try:
         pg = fetch(page_url)
-        return pg.status == 200 and BeautifulSoup(pg.text, "lxml").select_one(selector) is not None
+        return pg.status == 200 and pick(BeautifulSoup(pg.text, "lxml"), selector) is not None
     except Exception:
         return False
 
@@ -90,10 +120,7 @@ def render(page_url: str, change: dict[str, Any] | None, view: str, self_url: st
     changed = bool(change) and view == "after" and apply_change(soup, change)
     located = changed
     if change and view == "before":            # same spot, unchanged, so Before and After jump to the same place
-        try:
-            el = soup.select_one(change["selector"])
-        except Exception:
-            el = None
+        el = pick(soup, change["selector"])
         if el is not None:
             el["id"] = "ciq-change"; el["data-ciq-spot"] = "1"; located = True
     style = soup.new_tag("style")
