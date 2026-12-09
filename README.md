@@ -11,6 +11,11 @@ Conversion intelligence and experimentation for online stores. Paste any store l
 4. **Read-only connectors.** Shopify Admin API and WooCommerce REST for recent orders and revenue. Keys are encrypted at rest and never returned.
 5. **Human in the loop.** Suggested tests from the audit need an approval, and a test changes nothing on the store until it is started.
 
+## Live
+- Web app (Vercel): https://convert-iq-six.vercel.app
+- API (Railway, PostgreSQL): https://convertiq-production.up.railway.app (`/health`, `/v1/meta`)
+- Railway does not auto-deploy on push for this setup: change a variable or connect the GitHub App, then Deploy.
+
 ## Architecture
 - `backend/` Python 3.12, FastAPI, SQLAlchemy (PostgreSQL in production, SQLite locally), httpx, BeautifulSoup. Dockerfile for Railway.
 - `web/` Next.js (App Router), TypeScript strict, plain CSS tokens, hand-built SVG charts. For Vercel.
