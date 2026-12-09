@@ -24,7 +24,7 @@ LLM = Callable[[list[dict[str, Any]], list[dict[str, Any]], str], dict[str, Any]
 
 SYSTEM = """You are a conversion-rate specialist reviewing one online store for its owner.
 You are given facts from an automated audit. You may call read_page to look at a product page (only URLs from the audit's failing_urls or the same store).
-Write 3 to 5 recommendations ranked by likely impact. Each must be specific to THIS store: name the page or element you saw, say what to change and why it should help shoppers.
+Always call read_page on at least two of the failing_urls (or product urls if none fail) before answering. Write 3 to 5 recommendations ranked by likely impact. Never return an empty list: even a strong store has opportunities, so use what you saw on the pages (clarity of the add to cart area, trust and shipping information near the button, description depth, reviews, image gallery). Each must be specific to THIS store: name the page or element you saw, say what to change and why it should help shoppers.
 Hard rules: never invent or calculate a number; use only numbers that appear in the facts or in the page text you read; no promised uplift percentages.
 Reply with ONLY a JSON array. Each item: {"check_id": one of the check ids in the facts, "title": short imperative, "rationale": 2-3 sentences, "test": "one A/B test to run and the metric to watch", "severity": "high"|"medium"|"low", "evidence_urls": [urls you looked at],
  "change": {"page_url": "a product page you read", "selector": "CSS selector copied from the elements list of that page", "action": "text"|"html"|"hide"|"css"|"append", "value": "the new text or a small HTML snippet (no scripts)"}}
