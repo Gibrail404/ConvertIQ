@@ -30,27 +30,26 @@ export default function Settings() {
     <>
       <PageHeader title="Settings" lede="Your account and how ConvertIQ is connected." />
       <Card title="Account"><ul className="plain"><li><b>Name</b> {session.name}</li><li><b>Email</b> {session.email}</li></ul><div className="row"><button className="btn" type="button" onClick={signOut}>Sign out</button></div></Card>
-      <Card title="Gemini API key" hint="ConvertIQ's AI agent runs on Google Gemini. Paste your key from Google AI Studio and the agent writes your recommendations on your own Gemini quota.">
-        <ul className="plain">
-          <li><b>Status</b> {status}</li>
+      <Card title="Gemini API key" hint="The AI agent that writes your recommendations runs on your own key from Google AI Studio. Without a key it stays off and the built-in checks are used.">
+        <dl className="keyfacts">
+          <div><dt>Status</dt><dd className={`st-${u?.state ?? "none"}`}>{status}</dd></div>
           {u?.has_key && <>
-            <li><b>Key</b> ends in {u.key_last4}</li>
-            <li><b>Model</b> {u.model}</li>
-            <li><b>This month</b> {u.total_tokens.toLocaleString()} tokens ({u.prompt_tokens.toLocaleString()} in, {u.output_tokens.toLocaleString()} out) over {u.calls} calls</li>
-            <li><b>Last call</b> {u.last_call ? `${fmtWhen(u.last_call)}, Google answered ${u.last_status}` : "None yet. Run an audit"}</li>
+            <div><dt>Key</dt><dd>Ends in {u.key_last4}</dd></div>
+            <div><dt>Model</dt><dd>{u.model}</dd></div>
+            <div><dt>This month</dt><dd>{u.total_tokens.toLocaleString()} tokens ({u.prompt_tokens.toLocaleString()} in, {u.output_tokens.toLocaleString()} out) over {u.calls} calls</dd></div>
+            <div><dt>Last call</dt><dd>{u.last_call ? `${fmtWhen(u.last_call)}, Google answered ${u.last_status}` : "None yet. Run an audit."}</dd></div>
           </>}
-        </ul>
-        {u?.has_key && <div className="row"><button className="btn" type="button" disabled={busy} onClick={checkNow}>Check with Google now</button></div>}
+        </dl>
+        {u?.has_key && <div className="keyactions"><button className="btn" type="button" disabled={busy} onClick={checkNow}>Check with Google now</button></div>}
         {checkMsg && <p role={checkMsg.ok ? "status" : "alert"} className={checkMsg.ok ? "ok-text" : "error-text"}>{checkMsg.text}</p>}
-        <form className="form" onSubmit={saveKey}>
-          <label>Gemini API key <span className="tag">Gemini only</span>
-            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="AIza…" autoComplete="off" spellCheck={false} required pattern="AIza[0-9A-Za-z_\-]{35}" title="A Gemini API key from Google AI Studio, 39 characters starting with AIza" />
-          </label>
-          <p className="muted small">Only Gemini keys from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a> work. They start with AIza. Keys from OpenAI, Anthropic or any other provider are not supported. The key is checked with Google, stored encrypted and never shown again, and it is used only to write your recommendations.</p>
+        <form className="keyform" onSubmit={saveKey}>
+          <label htmlFor="gemini-key">{u?.has_key ? "Replace with a new key" : "Paste your key"}</label>
+          <input id="gemini-key" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Key from Google AI Studio" autoComplete="off" spellCheck={false} />
+          <p className="keyhelp">Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>. Only Gemini keys work. Google checks the key when you save it. It is stored encrypted, never shown again, and used only to write your recommendations.</p>
           {msg && <p role={msg.ok ? "status" : "alert"} className={msg.ok ? "ok-text" : "error-text"}>{msg.text}</p>}
-          <div className="row"><button className="btn primary" type="submit" disabled={busy || !/^AIza[0-9A-Za-z_-]{35}$/.test(key.trim())}>{busy ? "Please wait" : u?.has_key ? "Replace key" : "Save key"}</button>{u?.has_key && <button className="btn" type="button" disabled={busy} onClick={removeKey}>Remove key</button>}</div>
+          <div className="keyactions"><button className="btn primary" type="submit" disabled={busy || key.trim().length < 20}>{busy ? "Please wait" : u?.has_key ? "Replace key" : "Save key"}</button>{u?.has_key && <button className="btn" type="button" disabled={busy} onClick={removeKey}>Remove key</button>}</div>
         </form>
-        <p className="muted small">About remaining credit: Google does not let an API key read its remaining quota or billing balance. Everything above is measured from Google's own responses to calls made through ConvertIQ, and a limit or reset time shows only when Google reports one. Your full balance is in <a href="https://aistudio.google.com/usage" target="_blank" rel="noreferrer">Google AI Studio usage</a>.</p>
+        <p className="keyhelp keynote">Remaining credit: Google gives no way to read a key's balance, so it is not shown. The numbers above are what Google reported for calls made through ConvertIQ. For your full balance, open <a href="https://aistudio.google.com/usage" target="_blank" rel="noreferrer">Google AI Studio usage</a>.</p>
       </Card>
       <Card title="Service" hint="Read-only information about the backend this page talks to.">
         <ul className="plain"><li><b>API</b> <code>{SERVER}</code></li><li><b>Version</b> {meta.data?.version ?? "…"}</li></ul>

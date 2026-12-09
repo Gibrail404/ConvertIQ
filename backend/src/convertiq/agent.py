@@ -205,9 +205,6 @@ def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5
     return recs
 
 
-GEMINI_KEY = re.compile(r"AIza[0-9A-Za-z_\-]{35}")
-
-
 def check_gemini_key(key: str) -> tuple[bool, str]:
     """Ask Google for one model name. It costs nothing and proves the key is real, without sending any store data."""
     try:

@@ -236,3 +236,10 @@ main { width:100%; }
 .brand-filter { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
 
 .tag { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(52,211,180,.16); color:#1c8d77; vertical-align:middle; }
+
+.keyfacts { margin:0 0 18px; display:grid; gap:0; } .keyfacts > div { display:grid; grid-template-columns:130px 1fr; gap:16px; padding:11px 0; border-bottom:1px solid var(--line); font-size:14.5px; line-height:1.5; } .keyfacts dt { color:var(--muted); font-weight:600; } .keyfacts dd { margin:0; } .keyfacts dd.st-ok { color:#1c8d77; font-weight:600; } .keyfacts dd.st-limited { color:#b07a12; font-weight:600; } .keyfacts dd.st-quota, .keyfacts dd.st-invalid { color:var(--high); font-weight:600; }
+.keyform { display:flex; flex-direction:column; gap:10px; margin-top:22px; max-width:560px; } .keyform label { font-size:14.5px; font-weight:600; } .keyform input { width:100%; padding:11px 12px; font-size:15px; }
+.keyhelp { margin:0; font-size:13.5px; line-height:1.6; color:var(--muted); } .keynote { margin-top:20px; padding-top:16px; border-top:1px solid var(--line); max-width:640px; }
+.keyactions { display:flex; gap:10px; flex-wrap:wrap; margin-top:6px; } .ok-text { color:#1c8d77; margin:0; font-size:14px; line-height:1.5; } .keyform .error-text, .keyform .ok-text { line-height:1.5; }
+@media (max-width:640px) { .keyfacts > div { grid-template-columns:1fr; gap:2px; } }
+.keyform input { border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:inherit; font-size:15px; }

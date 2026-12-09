@@ -157,8 +157,8 @@ def create_app() -> FastAPI:
         if not limiter.allow("key:" + user.id, 10, 3600):
             raise HTTPException(429, "Too many attempts. Try again in an hour.")
         key = body.api_key.strip()
-        if not agent_mod.GEMINI_KEY.fullmatch(key):
-            raise HTTPException(422, "This is not a Gemini API key. Gemini keys start with AIza. Create one in Google AI Studio. Keys from other providers do not work here.")
+        if re.search(r"\s", key) or key.startswith(("sk-", "sk_")):
+            raise HTTPException(422, "This does not look like a Gemini API key. Create one in Google AI Studio. Keys from other providers do not work here.")
         ok, why = (app.state.key_check or agent_mod.check_gemini_key)(key)
         if not ok:
             raise HTTPException(422, why)
