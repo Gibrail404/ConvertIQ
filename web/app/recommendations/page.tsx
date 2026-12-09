@@ -18,7 +18,7 @@ export default function Recommendations() {
         <>
           <section className="panel"><header className="panel-head"><div><h2>Waiting for your decision</h2></div></header>
             {pending.length === 0 ? <p className="muted">All caught up.</p> : pending.map((x) => (
-              <div key={x.id} className="rec"><div className="body"><h3>{x.title} <Chip kind={x.severity === "high" ? "high" : "warn"}>{x.severity}</Chip></h3><p>{x.rationale}</p><p className="small"><Link href={`/stores/${x.store_id}`}>{x.store_name}</Link></p></div>
+              <div key={x.id} className="rec"><div className="body"><h3>{x.title} <Chip kind={x.severity === "high" ? "high" : "warn"}>{x.severity}</Chip> {x.evidence.source === "agent" && <Chip kind="good">Written by the AI agent</Chip>}</h3><p>{x.rationale}</p><p className="small"><Link href={`/stores/${x.store_id}`}>{x.store_name}</Link></p></div>
                 <div className="acts"><button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></div></div>))}
           </section>
           {done.length > 0 && <><div style={{ height: 14 }} /><section className="panel"><header className="panel-head"><div><h2>Decided</h2></div></header>

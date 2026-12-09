@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import auth, connectors, referee, stats
+from . import agent as agent_mod, auth, connectors, referee, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
@@ -198,6 +198,9 @@ def create_app() -> FastAPI:
                 "connector": ({"kind": st.connector.get("kind"), "shop": st.connector.get("shop")} if st.connector else None),
                 "audit": ({"id": a.id, "status": a.status, "score": a.score, "created": a.created.isoformat(), "error": a.error} if a else None)}
 
+    llm = agent_mod.gemini_llm(cfg.gemini_api_key, cfg.gemini_model) if cfg.gemini_api_key else None
+    app.state.llm_override = None
+
     def do_audit(store_id: str, audit_id: str):
         s = SessionLocal()
         try:
@@ -209,8 +212,12 @@ def create_app() -> FastAPI:
                 if res["name"] and not st.name:
                     st.name = res["name"]
                 s.query(Recommendation).filter(Recommendation.store_id == st.id, Recommendation.status == "pending").delete()
-                for r in res["recommendations"]:
-                    s.add(Recommendation(id=new_id("rec"), store_id=st.id, audit_id=a.id, check_id=r["check_id"], title=r["title"], rationale=r["rationale"] + " Suggested test: " + r["test"], evidence=r["evidence"], severity=r["severity"]))
+                recs = res["recommendations"]
+                use = app.state.llm_override or llm
+                if use is not None and res["pages_sampled"]:
+                    recs = agent_mod.run_agent(res, use, st.host) or recs
+                for r in recs:
+                    s.add(Recommendation(id=new_id("rec"), store_id=st.id, audit_id=a.id, check_id=r["check_id"], title=r["title"], rationale=r["rationale"] + " Suggested test: " + r["test"], evidence={"source": "rules", **r["evidence"]}, severity=r["severity"]))
             except FetchError as e:
                 a.status, a.error = "failed", str(e)
             except Exception:

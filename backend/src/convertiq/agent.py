@@ -1,0 +1,129 @@
+"""Recommendation agent.
+
+An LLM (Gemini, with function calling) reads the audit facts and may open product pages with a `read_page` tool,
+then writes store-specific test recommendations. Rules it cannot break, enforced in code and not by the prompt:
+  * it never computes figures: every number in its text must appear in the audit facts or in a page it opened (guard);
+  * it can only read public pages through the SSRF-safe fetcher, and cannot change anything;
+  * a recommendation that fails the guard twice is dropped; if the agent yields nothing usable, the rule-based ones are kept.
+Recommendations stay `pending` until a person approves them.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Callable
+
+import httpx
+from bs4 import BeautifulSoup
+
+from .referee import guard
+from .safefetch import FetchError, fetch
+
+LLM = Callable[[list[dict[str, Any]], list[dict[str, Any]], str], dict[str, Any]]   # (contents, tool_decls, system) -> raw Gemini response
+
+SYSTEM = """You are a conversion-rate specialist reviewing one online store for its owner.
+You are given facts from an automated audit. You may call read_page to look at a product page (only URLs from the audit's failing_urls or the same store).
+Write 3 to 5 recommendations ranked by likely impact. Each must be specific to THIS store: name the page or element you saw, say what to change and why it should help shoppers.
+Hard rules: never invent or calculate a number; use only numbers that appear in the facts or in the page text you read; no promised uplift percentages.
+Reply with ONLY a JSON array. Each item: {"check_id": one of the check ids in the facts, "title": short imperative, "rationale": 2-3 sentences, "test": "one A/B test to run and the metric to watch", "severity": "high"|"medium"|"low", "evidence_urls": [urls you looked at]}."""
+
+TOOLS = [{"functionDeclarations": [{
+    "name": "read_page",
+    "description": "Read a public product or store page. Returns title, headings, price text, button labels and the first part of the visible text.",
+    "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}]}]
+
+
+def gemini_llm(api_key: str, model: str) -> LLM:
+    def call(contents, tools, system):
+        r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                       headers={"x-goog-api-key": api_key, "content-type": "application/json"}, timeout=60,
+                       json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "tools": tools,
+                             "generationConfig": {"temperature": 0.3}})
+        r.raise_for_status()
+        return r.json()
+    return call
+
+
+def read_page(url: str, store_host: str) -> dict[str, Any]:
+    """Tool body. Same-store only, via the safe fetcher. Returns compact text plus the numbers found, so the guard can allow them."""
+    from urllib.parse import urlparse
+    if urlparse(url).netloc.removeprefix("www.") != store_host.removeprefix("www."):
+        return {"error": "Only pages of this store can be read."}
+    try:
+        pg = fetch(url)
+    except FetchError as e:
+        return {"error": str(e)}
+    soup = BeautifulSoup(pg.text, "lxml")
+    for t in soup(["script", "style", "noscript", "svg"]):
+        t.decompose()
+    text = re.sub(r"\s+", " ", soup.get_text(" ")).strip()
+    return {"url": url, "title": (soup.title.string or "").strip() if soup.title else "",
+            "headings": [h.get_text(" ", strip=True)[:120] for h in soup.find_all(["h1", "h2"])][:8],
+            "buttons": [b.get_text(" ", strip=True)[:60] for b in soup.find_all(["button"]) if b.get_text(strip=True)][:12],
+            "text": text[:3000]}
+
+
+def _facts_from_audit(res: dict[str, Any]) -> dict[str, Any]:
+    nums: dict[str, Any] = {"score": res.get("score"), "pages_sampled": res.get("pages_sampled")}
+    for c in res.get("checks", []):
+        nums[f"{c['id']}_passed"], nums[f"{c['id']}_total"] = c["passed"], c["total"]
+    nums.update({k: v for k, v in (res.get("catalog") or {}).items() if isinstance(v, (int, float))})
+    return nums
+
+
+def _summary(res: dict[str, Any]) -> str:
+    rows = [{"check_id": c["id"], "title": c["title"], "passed": c["passed"], "total": c["total"], "status": c["status"], "failing_urls": c["failing_urls"]} for c in res.get("checks", []) if c["scope"] == "product"]
+    site = [{"check_id": c["id"], "title": c["title"], "status": c["status"]} for c in res.get("checks", []) if c["scope"] == "site"]
+    return json.dumps({"store": res.get("name"), "platform": res.get("platform_label"), "score": res.get("score"), "pages_sampled": res.get("pages_sampled"),
+                       "catalog": res.get("catalog"), "product_checks": rows, "site_checks": site, "notes": res.get("notes")}, ensure_ascii=False)
+
+
+def _json_array(text: str) -> list[dict[str, Any]]:
+    m = re.search(r"\[.*\]", text, re.S)
+    if not m:
+        return []
+    try:
+        data = json.loads(m.group(0))
+    except ValueError:
+        return []
+    return [d for d in data if isinstance(d, dict)]
+
+
+def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5) -> list[dict[str, Any]]:
+    """Returns validated recommendations in the same shape as the rule-based ones, plus evidence.source = 'agent'. Raises nothing for model trouble: returns []."""
+    valid_checks = {c["id"] for c in res.get("checks", []) if c["status"] != "pass" or c["scope"] == "product"}
+    facts = _facts_from_audit(res)
+    contents: list[dict[str, Any]] = [{"role": "user", "parts": [{"text": "Audit facts:\n" + _summary(res)}]}]
+    final_text = ""
+    try:
+        for _ in range(max_turns):
+            out = llm(contents, TOOLS, SYSTEM)
+            parts = (out.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+            calls = [p["functionCall"] for p in parts if "functionCall" in p]
+            if not calls:
+                final_text = "".join(p.get("text", "") for p in parts)
+                break
+            contents.append({"role": "model", "parts": parts})
+            replies = []
+            for fc in calls[:3]:
+                page = read_page(str((fc.get("args") or {}).get("url", "")), store_host) if fc.get("name") == "read_page" else {"error": "unknown tool"}
+                for n in re.findall(r"\d+(?:\.\d+)?", json.dumps(page)):
+                    facts.setdefault("page_" + n, float(n))
+                replies.append({"functionResponse": {"name": fc.get("name"), "response": {"result": page}}})
+            contents.append({"role": "user", "parts": replies})
+    except (httpx.HTTPError, KeyError, ValueError):
+        return []
+
+    recs: list[dict[str, Any]] = []
+    for item in _json_array(final_text)[:5]:
+        title, why, test = str(item.get("title", "")).strip(), str(item.get("rationale", "")).strip(), str(item.get("test", "")).strip()
+        cid = item.get("check_id")
+        if not (title and why and test) or cid not in valid_checks:
+            continue
+        ok, bad = guard(" ".join([title, why, test]), facts)
+        if not ok:
+            continue
+        sev = item.get("severity") if item.get("severity") in ("high", "medium", "low") else "medium"
+        urls = [u for u in item.get("evidence_urls", []) if isinstance(u, str)][:4]
+        recs.append({"check_id": cid, "title": title[:200], "rationale": why, "test": test, "severity": sev, "evidence": {"source": "agent", "examples": urls}})
+    return recs

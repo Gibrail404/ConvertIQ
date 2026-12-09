@@ -104,3 +104,34 @@ def test_connector_mocked_and_secret_never_returned(client, user, store_url, mon
     assert "shpat_secret" not in client.get(f"/v1/stores/{st['id']}", headers=user).text       # never echoed back
     assert client.post(f"/v1/stores/{st['id']}/connect", headers=user, json={"kind": "shopify", "shop": "evil.com", "secret": "x"}).status_code == 422
     assert client.delete(f"/v1/stores/{st['id']}/connector", headers=user).json()["ok"]
+
+
+def _fake_llm(script):
+    calls = {"n": 0}
+    def llm(contents, tools, system):
+        i = calls["n"]; calls["n"] += 1
+        return script[min(i, len(script) - 1)]
+    llm.calls = calls
+    return llm
+
+
+def test_agent_writes_recommendations_and_guard_drops_invented_numbers(client, user, store_url):
+    import json
+    good = {"check_id": "reviews", "title": "Show reviews above the add to cart button", "rationale": "No review stars appear near the button on the mug page.", "test": "Add a star rating under the title and watch add to cart rate.", "severity": "high", "evidence_urls": [store_url + "/products/mug.html"]}
+    invented = {"check_id": "shipping", "title": "Promise delivery in 2 days", "rationale": "This will lift sales by 37.5%.", "test": "Show the banner.", "severity": "high", "evidence_urls": []}
+    script = [{"candidates": [{"content": {"parts": [{"functionCall": {"name": "read_page", "args": {"url": store_url + "/products/mug.html"}}}]}}]},
+              {"candidates": [{"content": {"parts": [{"text": json.dumps([good, invented])}]}}]}]
+    llm = _fake_llm(script)
+    client.app.state.llm_override = llm
+    st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
+    recs = client.get(f"/v1/stores/{st['id']}/recommendations", headers=user).json()
+    assert llm.calls["n"] == 2                                     # tool call, then answer
+    assert [r["title"] for r in recs] == ["Show reviews above the add to cart button"]   # invented 37.5% was rejected
+    assert recs[0]["evidence"]["source"] == "agent" and recs[0]["status"] == "pending"
+
+
+def test_agent_failure_falls_back_to_rules(client, user, store_url):
+    client.app.state.llm_override = _fake_llm([{"candidates": [{"content": {"parts": [{"text": "not json"}]}}]}])
+    st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
+    recs = client.get(f"/v1/stores/{st['id']}/recommendations", headers=user).json()
+    assert recs and all(r["evidence"]["source"] == "rules" for r in recs)

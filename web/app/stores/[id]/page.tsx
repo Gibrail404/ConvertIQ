@@ -80,7 +80,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
         <section className="panel">
           <header className="panel-head"><div><h2>Suggested tests</h2><p className="panel-hint">From the audit. Nothing runs until you approve and start it.</p></div></header>
           {recs.loading ? <Loading lines={2} /> : !recs.data || recs.data.length === 0 ? <EmptyViz icon={ICONS.bulb} title="No suggestions yet" text="Suggestions appear when an audit finds something to improve." /> : recs.data.map((x) => (
-            <div key={x.id} className="rec"><div className="body"><h3>{x.title}</h3><p>{x.rationale}</p></div>
+            <div key={x.id} className="rec"><div className="body"><h3>{x.title} {x.evidence.source === "agent" && <Chip kind="good">AI agent</Chip>}</h3><p>{x.rationale}</p></div>
               <div className="acts">{x.status === "pending" ? <><button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></> : x.experiment_id ? <Link className="btn" href={`/experiments/${x.experiment_id}`}>Open test</Link> : <Chip kind="neutral">Rejected</Chip>}</div></div>))}
         </section>
         <section className="panel">
