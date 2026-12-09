@@ -48,6 +48,7 @@
       els.forEach(function (el) {
         if (ch.action === "text") el.textContent = ch.value;
         else if (ch.action === "html") el.innerHTML = ch.value;
+        else if (ch.action === "append") el.insertAdjacentHTML("beforeend", ch.value);
         else if (ch.action === "hide") el.style.display = "none";
         else if (ch.action === "css") el.style.cssText += ";" + ch.value;
         else if (ch.action === "attr" && ch.name) el.setAttribute(ch.name, ch.value);

@@ -135,3 +135,27 @@ def test_agent_failure_falls_back_to_rules(client, user, store_url):
     st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
     recs = client.get(f"/v1/stores/{st['id']}/recommendations", headers=user).json()
     assert recs and all(r["evidence"]["source"] == "rules" for r in recs)
+
+
+def test_preview_approve_and_per_store_metrics(client, user, store_url):
+    import json
+    page = store_url + "/products/good"
+    ch = {"page_url": page, "selector": "button", "action": "append", "value": "<p>Free returns</p><script>alert(1)</script><img src=x onerror=alert(1)>"}
+    good = {"check_id": "returns", "title": "Add a returns note under the button", "rationale": "The mug page has no returns note near the button.", "test": "Show a returns line and watch add to cart rate.", "severity": "high", "evidence_urls": [page], "change": ch}
+    bad_sel = {**good, "title": "Bad selector one", "change": {**ch, "selector": "#does-not-exist"}}
+    client.app.state.llm_override = _fake_llm([{"candidates": [{"content": {"parts": [{"text": json.dumps([good, bad_sel])}]}}]}])
+    st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
+    recs = {r["title"]: r for r in client.get(f"/v1/stores/{st['id']}/recommendations", headers=user).json()}
+    assert "change" in recs["Add a returns note under the button"]["evidence"]
+    assert "change" not in recs["Bad selector one"]["evidence"]          # a selector that is not on the page is dropped, the suggestion stays
+    rid = recs["Add a returns note under the button"]["id"]
+    after = client.get(f"/v1/preview/{rid}?view=after")
+    before = client.get(f"/v1/preview/{rid}?view=before")
+    assert "Free returns" in after.text and "Free returns" not in before.text
+    assert "<script" not in after.text.lower() and "onerror" not in after.text.lower()
+    assert "script-src 'none'" in after.headers["content-security-policy"]
+    ex = client.post(f"/v1/recommendations/{rid}/approve", headers=user).json()
+    e = client.get(f"/v1/experiments/{ex['experiment_id']}", headers=user).json()
+    assert e["changes"][0]["selector"] == "button" and e["path_match"] == "/products/" and e["status"] == "draft"
+    ov = client.get("/v1/overview?days=30", headers=user).json()
+    assert ov["by_store"][0]["id"] == st["id"] and ov["by_store"][0]["visitors"] == 0 and ov["by_store"][0]["snippet_seen"] is None

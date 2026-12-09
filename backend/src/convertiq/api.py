@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import agent as agent_mod, auth, connectors, referee, stats
+from . import agent as agent_mod, preview as preview_mod, auth, connectors, referee, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
@@ -501,11 +501,31 @@ def create_app() -> FastAPI:
             raise HTTPException(409, "That recommendation is already decided.")
         r.status = "approved" if action == "approve" else "rejected"
         if action == "approve":
-            ex = Experiment(id=new_id("ex"), store_id=r.store_id, name=r.title[:200], hypothesis=r.rationale, recommendation_id=r.id, status="draft")
+            ch = (r.evidence or {}).get("change")
+            from urllib.parse import urlparse as _up
+            seg = [x for x in _up((ch or {}).get("page_url", "")).path.split("/") if x]
+            ex = Experiment(id=new_id("ex"), store_id=r.store_id, name=r.title[:200], hypothesis=r.rationale, recommendation_id=r.id, status="draft",
+                            path_match=("/" + seg[0] + "/") if seg else "/", changes=[{k: ch[k] for k in ("selector", "action", "value")}] if ch else [])
             s.add(ex)
             r.experiment_id = ex.id
         s.commit()
         return {"status": r.status, "experiment_id": r.experiment_id}
+
+    @app.get("/v1/preview/{rec_id}")
+    def preview(rec_id: str, request: Request, view: str = "after", s=Depends(db)):
+        """Public on purpose (it is shown inside an iframe) and safe: the id is unguessable, the page is fetched through the SSRF-safe fetcher and served without scripts."""
+        if not limiter.allow("preview:" + ip_of(request), 60, 600):
+            raise HTTPException(429, "Too many previews. Try again in a few minutes.")
+        r = s.get(Recommendation, rec_id)
+        ch = ((r.evidence or {}).get("change") if r else None)
+        if not r or not ch:
+            raise HTTPException(404, "No preview for this suggestion.")
+        try:
+            html = preview_mod.render(ch["page_url"], ch, "before" if view == "before" else "after")
+        except FetchError as e:
+            raise HTTPException(502, str(e)) from None
+        ancestors = " ".join(sorted(set(cfg.cors_origins))) or "'none'"
+        return HTMLResponse(html, headers={"Content-Security-Policy": f"sandbox; script-src 'none'; frame-ancestors {ancestors}", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
 
     # ---------- overview ----------
     @app.get("/v1/overview")
@@ -520,12 +540,20 @@ def create_app() -> FastAPI:
         series: dict[str, dict[str, int]] = defaultdict(lambda: {"visitors": 0, "purchases": 0})
         for d, typ, c in s.execute(select(func.date(Event.ts), Event.type, func.count(func.distinct(Event.visitor))).where(Event.store_id.in_(ids), Event.type.in_(("pageview", "purchase")), Event.ts >= since).group_by(func.date(Event.ts), Event.type)).all():
             series[str(d)]["visitors" if typ == "pageview" else "purchases"] = c
+        per: dict[str, dict[str, float]] = {st.id: {"visitors": 0, "add_to_cart": 0, "purchases": 0, "revenue": 0.0} for st in stores}
+        for sid, typ, c in s.execute(select(Event.store_id, Event.type, func.count(func.distinct(Event.visitor))).where(Event.store_id.in_(ids), Event.type.in_(("pageview", "add_to_cart", "purchase")), Event.ts >= since).group_by(Event.store_id, Event.type)).all():
+            per[sid]["visitors" if typ == "pageview" else typ] = c
+        for sid, val in s.execute(select(Event.store_id, func.coalesce(func.sum(Event.value), 0.0)).where(Event.store_id.in_(ids), Event.type == "purchase", Event.ts >= since).group_by(Event.store_id)).all():
+            per[sid]["revenue"] = val or 0.0
+        by_store = [{"id": st.id, "name": st.name or st.host, "host": st.host, "platform": st.platform, "snippet_seen": st.snippet_seen.isoformat() if st.snippet_seen else None,
+                     **per[st.id], "add_to_cart_rate": (per[st.id]["add_to_cart"] / per[st.id]["visitors"]) if per[st.id]["visitors"] else None,
+                     "conversion_rate": (per[st.id]["purchases"] / per[st.id]["visitors"]) if per[st.id]["visitors"] else None} for st in stores]
         audits = [(st, s.scalar(select(Audit).where(Audit.store_id == st.id, Audit.status == "done").order_by(Audit.created.desc()).limit(1))) for st in stores]
         exps = list(s.scalars(select(Experiment).where(Experiment.store_id.in_(ids)).order_by(Experiment.created.desc())))
         pend = s.scalar(select(func.count()).select_from(Recommendation).where(Recommendation.store_id.in_(ids), Recommendation.status == "pending")) or 0
         return {"days": days, "stores": len(stores), "visitors": visitors, "add_to_cart": carts, "purchases": purchases, "revenue": revenue,
                 "conversion_rate": (purchases / visitors) if visitors else None, "add_to_cart_rate": (carts / visitors) if visitors else None,
-                "series": [{"date": k, **v} for k, v in sorted(series.items())], "pending_recommendations": pend,
+                "series": [{"date": k, **v} for k, v in sorted(series.items())], "pending_recommendations": pend, "by_store": by_store,
                 "experiments": {"running": sum(1 for e in exps if e.status == "running"), "total": len(exps), "recent": [exp_out(s, e) for e in exps[:5]]},
                 "audits": [{"store_id": st.id, "name": st.name or st.host, "platform": st.platform, "score": a.score if a else None, "top_issues": (a.result or {}).get("recommendations", [])[:3] if a else []} for st, a in audits]}
 

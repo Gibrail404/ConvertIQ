@@ -16,6 +16,7 @@ from typing import Any, Callable
 import httpx
 from bs4 import BeautifulSoup
 
+from .preview import selector_matches, valid_change
 from .referee import guard
 from .safefetch import FetchError, fetch
 
@@ -25,7 +26,9 @@ SYSTEM = """You are a conversion-rate specialist reviewing one online store for 
 You are given facts from an automated audit. You may call read_page to look at a product page (only URLs from the audit's failing_urls or the same store).
 Write 3 to 5 recommendations ranked by likely impact. Each must be specific to THIS store: name the page or element you saw, say what to change and why it should help shoppers.
 Hard rules: never invent or calculate a number; use only numbers that appear in the facts or in the page text you read; no promised uplift percentages.
-Reply with ONLY a JSON array. Each item: {"check_id": one of the check ids in the facts, "title": short imperative, "rationale": 2-3 sentences, "test": "one A/B test to run and the metric to watch", "severity": "high"|"medium"|"low", "evidence_urls": [urls you looked at]}."""
+Reply with ONLY a JSON array. Each item: {"check_id": one of the check ids in the facts, "title": short imperative, "rationale": 2-3 sentences, "test": "one A/B test to run and the metric to watch", "severity": "high"|"medium"|"low", "evidence_urls": [urls you looked at],
+ "change": {"page_url": "a product page you read", "selector": "CSS selector copied from the elements list of that page", "action": "text"|"html"|"hide"|"css"|"append", "value": "the new text or a small HTML snippet (no scripts)"}}
+The change is the exact edit that would be previewed and A/B tested, so make it concrete (for example append a short shipping and returns note under the add to cart button). Use ONLY selectors you saw in read_page's elements list; if you cannot name one, omit "change". Do not put numbers in the change unless they appear in the facts or page text."""
 
 TOOLS = [{"functionDeclarations": [{
     "name": "read_page",
@@ -44,6 +47,24 @@ def gemini_llm(api_key: str, model: str) -> LLM:
     return call
 
 
+def _selector(el) -> str:
+    if el.get("id"):
+        return f"#{el['id']}"
+    cls = [c for c in (el.get("class") or []) if re.fullmatch(r"[A-Za-z][\w-]*", c)][:2]
+    return el.name + "".join("." + c for c in cls)
+
+
+def _elements(soup) -> list[dict[str, str]]:
+    out, seen = [], set()
+    for el in soup.select("h1, button, form, [class*=price], [class*=description], [class*=review], [class*=shipping], [type=submit]"):
+        sel = _selector(el)
+        if sel in seen or len(out) >= 24:
+            continue
+        seen.add(sel)
+        out.append({"selector": sel, "text": el.get_text(" ", strip=True)[:70]})
+    return out
+
+
 def read_page(url: str, store_host: str) -> dict[str, Any]:
     """Tool body. Same-store only, via the safe fetcher. Returns compact text plus the numbers found, so the guard can allow them."""
     from urllib.parse import urlparse
@@ -57,7 +78,7 @@ def read_page(url: str, store_host: str) -> dict[str, Any]:
     for t in soup(["script", "style", "noscript", "svg"]):
         t.decompose()
     text = re.sub(r"\s+", " ", soup.get_text(" ")).strip()
-    return {"url": url, "title": (soup.title.string or "").strip() if soup.title else "",
+    return {"url": url, "elements": _elements(soup), "title": (soup.title.string or "").strip() if soup.title else "",
             "headings": [h.get_text(" ", strip=True)[:120] for h in soup.find_all(["h1", "h2"])][:8],
             "buttons": [b.get_text(" ", strip=True)[:60] for b in soup.find_all(["button"]) if b.get_text(strip=True)][:12],
             "text": text[:3000]}
@@ -134,5 +155,15 @@ def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5
             continue
         sev = item.get("severity") if item.get("severity") in ("high", "medium", "low") else "medium"
         urls = [u for u in item.get("evidence_urls", []) if isinstance(u, str)][:4]
-        recs.append({"check_id": cid, "title": title[:200], "rationale": why, "test": test, "severity": sev, "evidence": {"source": "agent", "examples": urls}})
+        ev: dict[str, Any] = {"source": "agent", "examples": urls}
+        ch = valid_change(item.get("change"))
+        if ch:
+            if not ch["page_url"] or not ch["page_url"].startswith("http"):
+                ch["page_url"] = urls[0] if urls else ""
+            ok_g, bad_g = guard(ch.get("value", ""), facts)
+            if ch["page_url"] and ok_g and selector_matches(ch["page_url"], ch["selector"]):
+                ev["change"] = ch
+            else:
+                diag.append("Change dropped: selector not found on the page or unverified numbers")
+        recs.append({"check_id": cid, "title": title[:200], "rationale": why, "test": test, "severity": sev, "evidence": ev})
     return recs

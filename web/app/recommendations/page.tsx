@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useSession } from "@/components/providers";
+import { useState } from "react";
+import { PreviewModal } from "@/components/preview";
 import { call, useApi, type Rec } from "@/lib/api";
 import { Chip, EmptyViz, ErrorBox, ICONS, Loading, PageHeader } from "@/components/ui";
 
@@ -8,6 +10,7 @@ export default function Recommendations() {
   const { session } = useSession();
   const { data, error, loading, reload } = useApi<Rec[]>(session.token, "/v1/recommendations");
   async function decide(id: string, action: "approve" | "reject") { await call(session.token, `/v1/recommendations/${id}/${action}`, { method: "POST" }); reload(); }
+  const [previewRec, setPreviewRec] = useState<Rec | null>(null);
   const pending = (data ?? []).filter((r) => r.status === "pending"), done = (data ?? []).filter((r) => r.status !== "pending");
   return (
     <>
@@ -19,11 +22,12 @@ export default function Recommendations() {
           <section className="panel"><header className="panel-head"><div><h2>Waiting for your decision</h2></div></header>
             {pending.length === 0 ? <p className="muted">All caught up.</p> : pending.map((x) => (
               <div key={x.id} className="rec"><div className="body"><h3>{x.title} <Chip kind={x.severity === "high" ? "high" : "warn"}>{x.severity}</Chip> {x.evidence.source === "agent" && <Chip kind="good">Written by the AI agent</Chip>}</h3><p>{x.rationale}</p><p className="small"><Link href={`/stores/${x.store_id}`}>{x.store_name}</Link></p></div>
-                <div className="acts"><button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></div></div>))}
+                <div className="acts">{x.evidence.change && <button className="btn" type="button" onClick={() => setPreviewRec(x)}>Preview change</button>}<button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></div></div>))}
           </section>
           {done.length > 0 && <><div style={{ height: 14 }} /><section className="panel"><header className="panel-head"><div><h2>Decided</h2></div></header>
             <ul className="plain">{done.map((x) => <li key={x.id}>{x.title} <Chip kind={x.status === "approved" ? "good" : "neutral"}>{x.status}</Chip>{x.experiment_id && <Link href={`/experiments/${x.experiment_id}`}>Open test</Link>}</li>)}</ul></section></>}
         </>)}
+      {previewRec && <PreviewModal recId={previewRec.id} title={previewRec.title} onClose={() => setPreviewRec(null)} />}
     </>
   );
 }

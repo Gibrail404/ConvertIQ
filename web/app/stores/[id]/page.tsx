@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/providers";
 import { SERVER, call, useApi, type AuditFull, type Experiment, type Rec, type Store } from "@/lib/api";
+import { PreviewModal } from "@/components/preview";
 import { Chip, DECISION, EmptyViz, ErrorBox, ICONS, Kpi, Loading, PageHeader, PlatformBadge, ScoreRing } from "@/components/ui";
 
 const GUIDE: Record<string, string[]> = {
@@ -23,6 +24,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
   const [tab, setTab] = useState<"shopify" | "woocommerce" | "other">("shopify");
   const [copied, setCopied] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [previewRec, setPreviewRec] = useState<Rec | null>(null);
   const st = store.data, a = audit.data;
   if (store.loading && !st) return <><PageHeader title="Store" lede="Loading." /><Loading what="Loading the store" /></>;
   if (store.error || !st) return <><PageHeader title="Store" lede="" /><ErrorBox message={store.error ?? "Store not found."} onRetry={store.reload} /></>;
@@ -85,7 +87,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
           <header className="panel-head"><div><h2>Suggested tests</h2><p className="panel-hint">Based on the checks that failed on the pages above, each with the pages where it was seen. We show the top few. Nothing runs until you approve and start it.</p></div></header>
           {recs.loading ? <Loading lines={2} /> : !recs.data || recs.data.length === 0 ? <EmptyViz icon={ICONS.bulb} title="No suggestions yet" text="Suggestions appear when an audit finds something to improve." /> : recs.data.map((x) => (
             <div key={x.id} className="rec"><div className="body"><h3>{x.title} {x.evidence.source === "agent" && <Chip kind="good">AI agent</Chip>}</h3><p>{x.rationale}</p>{x.evidence.pages && x.evidence.pages.length > 0 && <div className="evid"><span>Seen on:</span>{x.evidence.pages.map((pg) => <a key={pg.url} href={pg.url} target="_blank" rel="noreferrer" title={pg.title}><Thumb src={pg.image} alt={pg.title} className="eimg" fallback="" /><em>{pg.title || "page"}</em></a>)}</div>}</div>
-              <div className="acts">{x.status === "pending" ? <><button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></> : x.experiment_id ? <Link className="btn" href={`/experiments/${x.experiment_id}`}>Open test</Link> : <Chip kind="neutral">Rejected</Chip>}</div></div>))}
+              <div className="acts">{x.evidence.change && <button className="btn" type="button" onClick={() => setPreviewRec(x)}>Preview change</button>}{x.status === "pending" ? <><button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></> : x.experiment_id ? <Link className="btn" href={`/experiments/${x.experiment_id}`}>Open test</Link> : <Chip kind="neutral">Rejected</Chip>}</div></div>))}
         </section>
         <section className="panel">
           <header className="panel-head"><div><h2>Experiments</h2><p className="panel-hint">A/B tests on this store.</p></div><button type="button" className="btn" onClick={() => setShowForm(true)}>New test</button></header>
@@ -106,6 +108,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
 
       <details className="acc"><summary><span>Platform connection (optional)</span><small>Read-only orders and revenue</small></summary><Connector storeId={id} platform={st.platform} /></details>
       <div style={{ height: 14 }} />
+      {previewRec && <PreviewModal recId={previewRec.id} title={previewRec.title} onClose={() => setPreviewRec(null)} />}
       {showForm && <NewTest storeId={id} onClose={() => setShowForm(false)} onDone={(eid) => router.push(`/experiments/${eid}`)} />}
     </>
   );
