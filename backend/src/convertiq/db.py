@@ -120,7 +120,14 @@ def make_engine(url: str):
         if ":memory:" in url:
             from sqlalchemy.pool import StaticPool
             kw["poolclass"] = StaticPool
-    return create_engine(url, **kw)
+    eng = create_engine(url, **kw)
+    if url.startswith("sqlite"):
+        from sqlalchemy import event
+
+        @event.listens_for(eng, "connect")
+        def _fk_on(conn, _rec):           # enforce foreign keys like Postgres does, so ordering bugs show up in tests
+            conn.execute("PRAGMA foreign_keys=ON")
+    return eng
 
 
 def make_sessionmaker(engine) -> sessionmaker:

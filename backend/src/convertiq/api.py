@@ -234,7 +234,9 @@ def create_app() -> FastAPI:
             raise HTTPException(409, "You can add up to 20 stores.")
         st = Store(id=new_id("st"), user_id=user.id, url=url, host=host, public_key="pk_" + secrets.token_urlsafe(18))
         a = Audit(id=new_id("au"), store_id=st.id)
-        s.add_all([st, a])
+        s.add(st)
+        s.flush()          # parent row first: Postgres enforces the foreign key, SQLite does not
+        s.add(a)
         s.commit()
         bg.add_task(do_audit, st.id, a.id)
         return store_out(st, s)
