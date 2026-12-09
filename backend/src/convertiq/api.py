@@ -521,7 +521,9 @@ def create_app() -> FastAPI:
         if not r or not ch:
             raise HTTPException(404, "No preview for this suggestion.")
         try:
-            html = preview_mod.render(ch["page_url"], ch, "before" if view == "before" else "after")
+            proto = request.headers.get("x-forwarded-proto", request.url.scheme).split(",")[0].strip()
+            me = f"{proto}://{request.headers.get('host', request.url.netloc)}{request.url.path}" + (f"?{request.url.query}" if request.url.query else "")
+            html = preview_mod.render(ch["page_url"], ch, "before" if view == "before" else "after", me)
         except FetchError as e:
             raise HTTPException(502, str(e)) from None
         ancestors = " ".join(sorted(set(cfg.cors_origins))) or "'none'"

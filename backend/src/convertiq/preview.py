@@ -61,6 +61,7 @@ def apply_change(soup: BeautifulSoup, ch: dict[str, Any]) -> bool:
     elif act == "css":
         el["style"] = (el.get("style", "") + ";" + val).strip(";")
     el["data-ciq-changed"] = "1"
+    el["id"] = "ciq-change"
     return True
 
 
@@ -72,7 +73,7 @@ def selector_matches(page_url: str, selector: str) -> bool:
         return False
 
 
-def render(page_url: str, change: dict[str, Any] | None, view: str) -> str:
+def render(page_url: str, change: dict[str, Any] | None, view: str, self_url: str = "") -> str:
     pg = fetch(page_url)
     soup = BeautifulSoup(pg.text, "lxml")
     for t in soup(["script", "noscript", "iframe", "object", "embed", "base"]):
@@ -87,9 +88,26 @@ def render(page_url: str, change: dict[str, Any] | None, view: str) -> str:
     base = soup.new_tag("base", href=pg.url)
     head.insert(0, base)
     changed = bool(change) and view == "after" and apply_change(soup, change)
+    located = changed
+    if change and view == "before":            # same spot, unchanged, so Before and After jump to the same place
+        try:
+            el = soup.select_one(change["selector"])
+        except Exception:
+            el = None
+        if el is not None:
+            el["id"] = "ciq-change"; el["data-ciq-spot"] = "1"; located = True
     style = soup.new_tag("style")
-    style.string = "[data-ciq-changed]{outline:3px solid #0d8f7a!important;outline-offset:3px}a{pointer-events:none}"
+    style.string = ("html{scroll-behavior:smooth}#ciq-change{scroll-margin-top:35vh}[data-ciq-changed]{outline:3px solid #0d8f7a!important;outline-offset:3px}"
+                    "[data-ciq-spot]{outline:3px dashed #64748b!important;outline-offset:3px}"
+                    "#ciq-change:target{animation:ciqpulse 1.2s ease-in-out 2}"
+                    "@keyframes ciqpulse{50%{outline-width:8px;background-color:rgba(13,143,122,.18)}}"
+                    "a{pointer-events:none}a.ciq-jump{pointer-events:auto}")
     head.append(style)
+    if located and soup.body is not None:
+        jump = soup.new_tag("a", href=self_url.split("#")[0] + "#ciq-change", attrs={"class": "ciq-jump"},
+                            style="position:fixed;z-index:99999;right:14px;bottom:14px;background:#0d8f7a;color:#fff;font:700 14px system-ui;padding:10px 16px;border-radius:999px;text-decoration:none;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer")
+        jump.string = "Go to the change \u2193"
+        soup.body.append(jump)
     if changed and soup.body is not None:
         tag = soup.new_tag("div", style="position:fixed;z-index:99999;left:12px;bottom:12px;background:#0d8f7a;color:#fff;font:600 13px system-ui;padding:6px 12px;border-radius:999px")
         tag.string = "After: suggested change highlighted"
