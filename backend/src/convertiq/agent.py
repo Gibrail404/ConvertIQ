@@ -28,7 +28,7 @@ Always call read_page on at least two of the failing_urls (or product urls if no
 Hard rules: never invent or calculate a number; use only numbers that appear in the facts or in the page text you read; no promised uplift percentages.
 Reply with ONLY a JSON array. Each item: {"check_id": one of the check ids in the facts, "title": short imperative, "rationale": 2-3 sentences, "test": "one A/B test to run and the metric to watch", "severity": "high"|"medium"|"low", "evidence_urls": [urls you looked at],
  "change": {"page_url": "a product page you read", "selector": "CSS selector copied from the elements list of that page", "action": "text"|"html"|"hide"|"css"|"append", "value": "the new text or a small HTML snippet (no scripts)"}}
-The change is the exact edit that would be previewed and A/B tested, so make it concrete (for example append a short shipping and returns note under the add to cart button). Use ONLY selectors you saw in read_page's elements list; if you cannot name one, omit "change". Do not put numbers in the change unless they appear in the facts or page text."""
+Every recommendation MUST include a change unless no suitable element exists in the elements lists you read: the change is what the owner previews with Before and After buttons and then A/B tests. Missing content (reviews, shipping, returns, trust badges) is added with action "append" on the add to cart button's container or the product title; wording changes use "text" on a button or heading. The change is the exact edit that would be previewed and A/B tested, so make it concrete (for example append a short shipping and returns note under the add to cart button). Use ONLY selectors you saw in read_page's elements list; if you cannot name one, omit "change". Do not put numbers in the change unless they appear in the facts or page text."""
 
 TOOLS = [{"functionDeclarations": [{
     "name": "read_page",
@@ -113,7 +113,7 @@ def _json_array(text: str) -> list[dict[str, Any]]:
 def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5, diag: list[str] | None = None) -> list[dict[str, Any]]:
     diag = diag if diag is not None else []
     """Returns validated recommendations in the same shape as the rule-based ones, plus evidence.source = 'agent'. Raises nothing for model trouble: returns []."""
-    valid_checks = {c["id"] for c in res.get("checks", []) if c["status"] != "pass" or c["scope"] == "product"}
+    valid_checks = {c["id"] for c in res.get("checks", [])}
     facts = _facts_from_audit(res)
     contents: list[dict[str, Any]] = [{"role": "user", "parts": [{"text": "Audit facts:\n" + _summary(res)}]}]
     final_text = ""
@@ -142,12 +142,14 @@ def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5
 
     recs: list[dict[str, Any]] = []
     items = _json_array(final_text)
+    diag.append(f"Model proposed {len(items)} items")
     if not items:
         diag.append("Model returned no JSON list: " + final_text[:160].replace("\n", " "))
     for item in items[:5]:
         title, why, test = str(item.get("title", "")).strip(), str(item.get("rationale", "")).strip(), str(item.get("test", "")).strip()
         cid = item.get("check_id")
         if not (title and why and test) or cid not in valid_checks:
+            diag.append(f"Dropped item: missing fields or unknown check_id {cid!r}")
             continue
         ok, bad = guard(" ".join([title, why, test]), facts)
         if not ok:
