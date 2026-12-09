@@ -2,14 +2,21 @@
 
 Conversion intelligence and experimentation for online stores. Paste any store link and ConvertIQ reads it, finds what hurts conversion, and lets you run real A/B tests on the live store with statistics you can trust.
 
+**Live:** [web app](https://convert-iq-six.vercel.app) · [API](https://convertiq-production.up.railway.app/health)
+
+![A 20-second tour of the live app: sign-in with the platforms it reads, the dashboard split per store, stores with their audit score, suggested tests filtered by brand, a Before and After preview of a suggested change on the real page, and the Gemini key settings](docs/figures/demo.gif)
+
 **Core rule:** the language model never computes or invents a number. Audit and statistics code produce every figure. Verdict text is a template filled from those figures, and a guard rejects any number that does not trace back to them.
 
 ## What it does
-1. **Store audit, no install.** Detects the platform (Shopify, WooCommerce, BigCommerce, Magento, Wix, Squarespace, WordPress), reads the public catalog and product pages, and runs deterministic checks: reviews, shipping and returns information, images, description depth, structured data, add-to-cart button, trust signals, stock clarity, price clarity, HTTPS, mobile viewport, speed, page weight. Each check is counted across the product pages that were read.
+1. **Store audit, no install.** Detects the platform from 26 named ones (Shopify, WooCommerce, Magento, BigCommerce, Wix, Squarespace, Webflow, PrestaShop, OpenCart, Shopware, VTEX, Salesforce and SAP Commerce and more; a store built from scratch is reported as custom-built, never "unknown"), reads the public catalog and product pages, and runs deterministic checks: reviews, shipping and returns information, images, description depth, structured data, add-to-cart button, trust signals, stock clarity, price clarity, HTTPS, mobile viewport, speed, page weight. Each check is counted across the product pages that were read.
 2. **Tracking snippet.** One script tag. Auto-detects Shopify and WooCommerce events (product view, add to cart, checkout, purchase), and has a manual API for custom sites.
 3. **A/B tests on the live store.** Approved experiments apply a change to the variant group in the browser. Visitors are bucketed deterministically, counted once from first exposure, and judged by a referee: sample ratio mismatch, enough visitors for the planned effect, confidence interval and p-value, then a decision (ship, keep running, stop, no difference, invalid).
 4. **Read-only connectors.** Shopify Admin API and WooCommerce REST for recent orders and revenue. Keys are encrypted at rest and never returned.
-5. **Human in the loop.** Suggested tests from the audit need an approval, and a test changes nothing on the store until it is started.
+5. **AI agent, on your own Gemini key.** After the audit, an agent (Google Gemini) opens the product pages itself, reads them, and writes the suggested tests with a concrete change for each. Every number it quotes is checked against the audit, and an answer that invents one is dropped. It runs only on a Gemini API key you add in Settings (checked with Google, stored encrypted, never shown again). Without a key it is off and the built-in rule-based suggestions are used. Usage shown in the app (tokens, calls, rate limit or daily quota and its reset time) is what Google itself reported for your calls. Google offers no API to read a key's remaining balance, so none is shown or guessed.
+6. **Preview before you approve.** Each suggested change opens in a Before and After view of the real page, with the changed part highlighted and a button that jumps to it. Where the agent gave no exact change, the preview is marked as an example placement and is never copied into a live test.
+7. **Many stores, one place.** The dashboard can be filtered per store, and Recommendations and Experiments have a brand filter.
+8. **Human in the loop.** Suggested tests from the audit need an approval, and a test changes nothing on the store until it is started.
 
 ## Live
 - Web app (Vercel): https://convert-iq-six.vercel.app
@@ -56,4 +63,5 @@ So 8 of 11 stores gave a full audit, 2 gave a site-only result with the score wi
 - A/B tests need real traffic. With little traffic the referee reports "keep running" instead of a winner, and it will not call a result early.
 - Experiment changes are applied in the browser after page load, so a brief flash of the original is possible.
 - Single-process in-memory rate limiting, which is right for one Railway service and not for many replicas.
-- Not yet built: AI-written explanations (the verdict text is a template today), and a hosted evaluation suite on synthetic flawed experiments.
+- The AI agent only writes suggestions. Verdict text is still a template, and a hosted evaluation suite on synthetic flawed experiments is not built yet.
+- Some large retail sites (for example Nike, Bata, Zara) returned no products or pages to the audit when tested: they block automated visitors or render products only with JavaScript.
