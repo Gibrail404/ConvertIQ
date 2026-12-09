@@ -89,7 +89,8 @@ def _json_array(text: str) -> list[dict[str, Any]]:
     return [d for d in data if isinstance(d, dict)]
 
 
-def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5) -> list[dict[str, Any]]:
+def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5, diag: list[str] | None = None) -> list[dict[str, Any]]:
+    diag = diag if diag is not None else []
     """Returns validated recommendations in the same shape as the rule-based ones, plus evidence.source = 'agent'. Raises nothing for model trouble: returns []."""
     valid_checks = {c["id"] for c in res.get("checks", []) if c["status"] != "pass" or c["scope"] == "product"}
     facts = _facts_from_audit(res)
@@ -111,17 +112,25 @@ def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5
                     facts.setdefault("page_" + n, float(n))
                 replies.append({"functionResponse": {"name": fc.get("name"), "response": {"result": page}}})
             contents.append({"role": "user", "parts": replies})
-    except (httpx.HTTPError, KeyError, ValueError):
+    except httpx.HTTPStatusError as e:
+        diag.append(f"Gemini HTTP {e.response.status_code}: {e.response.text[:200]}")
+        return []
+    except (httpx.HTTPError, KeyError, ValueError) as e:
+        diag.append(f"Agent error: {type(e).__name__}: {str(e)[:150]}")
         return []
 
     recs: list[dict[str, Any]] = []
-    for item in _json_array(final_text)[:5]:
+    items = _json_array(final_text)
+    if not items:
+        diag.append("Model returned no JSON list: " + final_text[:160].replace("\n", " "))
+    for item in items[:5]:
         title, why, test = str(item.get("title", "")).strip(), str(item.get("rationale", "")).strip(), str(item.get("test", "")).strip()
         cid = item.get("check_id")
         if not (title and why and test) or cid not in valid_checks:
             continue
         ok, bad = guard(" ".join([title, why, test]), facts)
         if not ok:
+            diag.append("Guard dropped a recommendation, unverified numbers: " + ", ".join(bad))
             continue
         sev = item.get("severity") if item.get("severity") in ("high", "medium", "low") else "medium"
         urls = [u for u in item.get("evidence_urls", []) if isinstance(u, str)][:4]

@@ -215,7 +215,10 @@ def create_app() -> FastAPI:
                 recs = res["recommendations"]
                 use = app.state.llm_override or llm
                 if use is not None and res["pages_sampled"]:
-                    recs = agent_mod.run_agent(res, use, st.host) or recs
+                    diag: list[str] = []
+                    got = agent_mod.run_agent(res, use, st.host, diag=diag)
+                    recs = got or recs
+                    a.result = {**a.result, "agent": {"used": bool(got), "diagnostics": diag[:6]}}
                 for r in recs:
                     s.add(Recommendation(id=new_id("rec"), store_id=st.id, audit_id=a.id, check_id=r["check_id"], title=r["title"], rationale=r["rationale"] + " Suggested test: " + r["test"], evidence={"source": "rules", **r["evidence"]}, severity=r["severity"]))
             except FetchError as e:
