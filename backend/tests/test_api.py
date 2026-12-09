@@ -147,7 +147,8 @@ def test_preview_approve_and_per_store_metrics(client, user, store_url):
     st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
     recs = {r["title"]: r for r in client.get(f"/v1/stores/{st['id']}/recommendations", headers=user).json()}
     assert "change" in recs["Add a returns note under the button"]["evidence"]
-    assert "change" not in recs["Bad selector one"]["evidence"]          # a selector that is not on the page is dropped, the suggestion stays
+    bad = recs["Bad selector one"]["evidence"]
+    assert bad.get("change_kind") == "template" and bad["change"]["selector"] != "#does-not-exist"      # the agent's bad selector is dropped, an example placement stands in
     rid = recs["Add a returns note under the button"]["id"]
     after = client.get(f"/v1/preview/{rid}?view=after")
     before = client.get(f"/v1/preview/{rid}?view=before")
@@ -195,3 +196,14 @@ def test_platform_is_never_unknown():
     assert detect("<html><p>vtex</p>", {}).platform == "custom"                         # one stray word is not enough
     assert detect("<html>x</html>", {"X-Vtex-Cache": "hit"}).platform == "vtex"
     assert detect("<link href='/wp-content/x.css'>", {}).platform == "wordpress"
+
+
+def test_every_visual_recommendation_gets_a_preview(client, user, store_url):
+    st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
+    recs = client.get(f"/v1/stores/{st['id']}/recommendations", headers=user).json()
+    with_change = [r for r in recs if r["evidence"].get("change")]
+    assert with_change and all(r["evidence"].get("change_kind") == "template" for r in with_change)
+    r = with_change[0]
+    assert client.get(f"/v1/preview/{r['id']}?view=after").status_code == 200
+    ex = client.post(f"/v1/recommendations/{r['id']}/approve", headers=user).json()["experiment_id"]
+    assert client.get(f"/v1/experiments/{ex}", headers=user).json()["changes"] == []      # placeholder wording never goes live

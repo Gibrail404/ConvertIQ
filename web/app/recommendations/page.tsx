@@ -27,7 +27,7 @@ export default function Recommendations() {
           {done.length > 0 && <><div style={{ height: 14 }} /><section className="panel"><header className="panel-head"><div><h2>Decided</h2></div></header>
             <ul className="plain">{done.map((x) => <li key={x.id}>{x.title} <Chip kind={x.status === "approved" ? "good" : "neutral"}>{x.status}</Chip>{x.experiment_id && <Link href={`/experiments/${x.experiment_id}`}>Open test</Link>}</li>)}</ul></section></>}
         </>)}
-      {previewRec && <PreviewModal recId={previewRec.id} title={previewRec.title} onClose={() => setPreviewRec(null)} />}
+      {previewRec && <PreviewModal recId={previewRec.id} title={previewRec.title} example={previewRec.evidence.change_kind === "template"} onClose={() => setPreviewRec(null)} />}
     </>
   );
 }

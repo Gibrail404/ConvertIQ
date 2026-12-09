@@ -219,8 +219,14 @@ def create_app() -> FastAPI:
                     got = agent_mod.run_agent(res, use, st.host, diag=diag)
                     recs = got or recs
                     a.result = {**a.result, "agent": {"used": bool(got), "diagnostics": diag[:6]}}
+                missing = [r["check_id"] for r in recs if not (r["evidence"] or {}).get("change")]
+                pool = [p["url"] for r in recs for p in (r["evidence"] or {}).get("pages", [])] + [u for r in recs for u in (r["evidence"] or {}).get("examples", [])]
+                defaults = preview_mod.default_changes(missing, list(dict.fromkeys(pool))) if missing else {}
                 for r in recs:
-                    s.add(Recommendation(id=new_id("rec"), store_id=st.id, audit_id=a.id, check_id=r["check_id"], title=r["title"], rationale=r["rationale"] + " Suggested test: " + r["test"], evidence={"source": "rules", **r["evidence"]}, severity=r["severity"]))
+                    ev = {"source": "rules", **r["evidence"]}
+                    if not ev.get("change") and r["check_id"] in defaults:
+                        ev["change"], ev["change_kind"] = defaults[r["check_id"]], "template"
+                    s.add(Recommendation(id=new_id("rec"), store_id=st.id, audit_id=a.id, check_id=r["check_id"], title=r["title"], rationale=r["rationale"] + " Suggested test: " + r["test"], evidence=ev, severity=r["severity"]))
             except FetchError as e:
                 a.status, a.error = "failed", str(e)
             except Exception:
@@ -502,6 +508,8 @@ def create_app() -> FastAPI:
         r.status = "approved" if action == "approve" else "rejected"
         if action == "approve":
             ch = (r.evidence or {}).get("change")
+            if (r.evidence or {}).get("change_kind") == "template":
+                ch = None                  # example placement only: its wording is a placeholder, never run it on a live store
             from urllib.parse import urlparse as _up
             seg = [x for x in _up((ch or {}).get("page_url", "")).path.split("/") if x]
             ex = Experiment(id=new_id("ex"), store_id=r.store_id, name=r.title[:200], hypothesis=r.rationale, recommendation_id=r.id, status="draft",

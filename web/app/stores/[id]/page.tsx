@@ -108,7 +108,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
 
       <details className="acc"><summary><span>Platform connection (optional)</span><small>Read-only orders and revenue</small></summary><Connector storeId={id} platform={st.platform} /></details>
       <div style={{ height: 14 }} />
-      {previewRec && <PreviewModal recId={previewRec.id} title={previewRec.title} onClose={() => setPreviewRec(null)} />}
+      {previewRec && <PreviewModal recId={previewRec.id} title={previewRec.title} example={previewRec.evidence.change_kind === "template"} onClose={() => setPreviewRec(null)} />}
       {showForm && <NewTest storeId={id} onClose={() => setShowForm(false)} onDone={(eid) => router.push(`/experiments/${eid}`)} />}
     </>
   );

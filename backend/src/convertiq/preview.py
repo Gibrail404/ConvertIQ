@@ -144,3 +144,57 @@ def render(page_url: str, change: dict[str, Any] | None, view: str, self_url: st
         tag.string = "Before: the page as it is today"
         soup.body.append(tag)
     return str(soup)
+
+
+# ---- Example placements -----------------------------------------------------------------------------------------
+# When the agent gives no verified change (or the rule-based audit has none), every visual suggestion still gets an example
+# placement so the owner can SEE where it would go. These carry change_kind="template": they are previews only and are
+# never copied into a live experiment, because the wording is a placeholder, not copy to ship.
+_BOX = "margin-top:8px;padding:8px 12px;border-radius:8px;background:#e6f6f2;color:#0b5d4e;font:600 14px system-ui;line-height:1.4"
+_TEXT_AFTER_TITLE = {
+    "reviews": "\u2605\u2605\u2605\u2605\u2605 Review summary: star rating and review count appear here",
+    "shipping": "Delivery line: free-shipping offer and delivery estimate appear here",
+    "returns": "Returns line: return window and policy appear here",
+    "trust": "Secure checkout, guarantee and payment badges appear here",
+    "description": "Materials, fit, use and care details (60+ words) appear here",
+    "stock_clarity": "Stock status (in stock, low stock) appears here",
+    "images": "More angles and lifestyle images appear here",
+    "price_clear": "Clear price, with any per-unit or total price, appears here",
+}
+_BUTTON_TEXT = re.compile(r"add to (cart|bag|basket)|buy now|add to trolley", re.I)
+
+
+def _sel(el) -> str:
+    if el.get("id"):
+        return f"#{el['id']}"
+    cls = [c for c in (el.get("class") or []) if re.fullmatch(r"[A-Za-z][\w-]*", c)][:2]
+    return el.name + "".join("." + c for c in cls)
+
+
+def default_changes(check_ids: list[str], page_urls: list[str]) -> dict[str, dict[str, Any]]:
+    """Example placement per check id, built on the first readable page that has a visible title. Checks with no visual change are left out."""
+    for url in page_urls[:3]:
+        try:
+            pg = fetch(url)
+            if pg.status != 200:
+                continue
+            soup = BeautifulSoup(pg.text, "lxml")
+        except Exception:
+            continue
+        h1 = pick(soup, "h1") or pick(soup, "h2") or pick(soup, "main") or pick(soup, "body")      # the product title, else the nearest visible block
+        if h1 is None:
+            continue
+        out: dict[str, dict[str, Any]] = {}
+        for cid in set(check_ids):
+            ch = None
+            if cid in _TEXT_AFTER_TITLE:
+                ch = {"selector": _sel(h1), "action": "append", "value": f'<div style="{_BOX}">\u2726 {_TEXT_AFTER_TITLE[cid]}</div>', "page_url": url}
+            elif cid == "cta":
+                btn = next((b for b in soup.select("button, [type=submit]") if _BUTTON_TEXT.search(b.get_text(" ", strip=True) or b.get("value", "")) and pick(soup, _sel(b)) is b), None)
+                if btn is not None:
+                    ch = {"selector": _sel(btn), "action": "css", "value": "background:#0d8f7a;color:#fff;font-size:1.1em;padding:14px 24px;border-radius:8px;width:100%", "page_url": url}
+            ok = valid_change(ch) if ch and pick(soup, ch["selector"]) is not None else None
+            if ok:
+                out[cid] = {**ok, "page_url": url}
+        return out
+    return {}
