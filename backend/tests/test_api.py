@@ -209,17 +209,38 @@ def test_every_visual_recommendation_gets_a_preview(client, user, store_url):
     assert client.get(f"/v1/experiments/{ex}", headers=user).json()["changes"] == []      # placeholder wording never goes live
 
 
-def test_own_key_and_agent_credits(client, user, store_url):
+def test_own_gemini_key_and_real_usage(client, user, store_url, monkeypatch):
     import json
-    client.app.state.key_check = lambda k: (k.startswith("AIza"), "bad key")
+    from convertiq import agent as ag
+    client.app.state.key_check = lambda k: (True, "")
     u0 = client.get("/v1/usage", headers=user).json()
-    assert u0["mode"] == "shared" and u0["remaining"] == u0["limit"]
-    assert client.put("/v1/settings/llm-key", json={"api_key": "x" * 30}, headers=user).status_code == 422          # rejected by the check
-    assert "AIza" not in json.dumps(client.get("/v1/usage", headers=user).json())
+    assert u0["state"] == "no_key" and u0["has_key"] is False and u0["total_tokens"] == 0
+    assert client.put("/v1/settings/llm-key", json={"api_key": "sk-" + "x" * 40}, headers=user).status_code == 422       # not a Gemini key
     key = "AIza" + "a" * 35
-    r1 = client.put("/v1/settings/llm-key", json={"api_key": key}, headers=user)
-    assert r1.status_code == 200, r1.text
-    u1 = r1.json()
-    assert u1["mode"] == "own" and u1["key_last4"] == key[-4:] and key not in json.dumps(u1)
-    assert client.delete("/v1/settings/llm-key", headers=user).json()["mode"] == "shared"
+    u1 = client.put("/v1/settings/llm-key", json={"api_key": key}, headers=user).json()
+    assert u1["state"] == "ok" and u1["key_last4"] == key[-4:] and key not in json.dumps(u1)
+
+    # a real-looking Google answer: the audit must record exactly the tokens Google reports
+    calls = [{"model": "m", "status": 200, "prompt_tokens": 120, "output_tokens": 30, "total_tokens": 150}]
+    monkeypatch.setattr(ag, "gemini_llm", lambda k, m, fallback="x", on_call=None: (lambda c, t, s_: (on_call and [on_call(x) for x in calls]) and {"candidates": [{"content": {"parts": [{"text": "[]"}]}}]}))
+    client.post("/v1/stores", json={"url": store_url}, headers=user)
+    u2 = client.get("/v1/usage", headers=user).json()
+    assert u2["total_tokens"] == 150 and u2["prompt_tokens"] == 120 and u2["calls"] >= 1
+
+    # a quota error from Google flips the state and carries Google's own reset time
+    calls[:] = [{"model": "m", "status": 429, "reason": "quota", "retry_seconds": 40, "daily": False}]
+    client.post("/v1/stores", json={"url": store_url}, headers=user)
+    u3 = client.get("/v1/usage", headers=user).json()
+    assert u3["state"] == "limited" and u3["retry_at"]
+    assert client.delete("/v1/settings/llm-key", headers=user).json()["state"] == "no_key"
     assert client.get("/v1/usage").status_code == 401
+
+
+def test_quota_info_parses_googles_error():
+    from convertiq.agent import quota_info
+    body = {"error": {"code": 429, "message": "You exceeded your current quota", "details": [
+        {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},
+        {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "37s"}]}}
+    q = quota_info(429, body)
+    assert q["daily"] is True and q["retry_seconds"] == 38 and "quota" in q["reason"]
+    assert quota_info(500, {})["retry_seconds"] is None

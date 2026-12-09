@@ -153,3 +153,19 @@ class AgentRun(Base):
     store_id: Mapped[str] = mapped_column(String(32), default="")
     own_key: Mapped[bool] = mapped_column(Boolean, default=False)
     ts: Mapped[dt.datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class GeminiUsage(Base):
+    """One real call to Google Gemini made with a user's own key: the status and token counts are exactly what Google reported."""
+    __tablename__ = "gemini_usage"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    ts: Mapped[dt.datetime] = mapped_column(DateTime, default=now, index=True)
+    model: Mapped[str] = mapped_column(String(80), default="")
+    status: Mapped[int] = mapped_column(Integer, default=0)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    total_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str] = mapped_column(String(220), default="")
+    daily: Mapped[bool] = mapped_column(Boolean, default=False)
+    retry_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)

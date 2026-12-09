@@ -2,7 +2,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { SIGNED_OUT_EVENT, STORAGE_KEY, authenticate, call, useApi, type Session, type Usage } from "@/lib/api";
+import { SIGNED_OUT_EVENT, STORAGE_KEY, authenticate, call, useApi, fmtTokens, fmtWhen, type Session, type Usage } from "@/lib/api";
 import { ICONS, Icon, Logo } from "@/components/ui";
 import { PLATFORMS } from "@/lib/platforms";
 
@@ -100,22 +100,22 @@ export function Providers({ children }: { children: ReactNode }) {
   );
 }
 
-/** Small ring in the sidebar: AI agent runs left this month (or "own key"). Turns yellow when low and red when almost out or out. */
+/** Small ring in the sidebar. Everything shown is measured: tokens come from Google's own responses, and limits are only shown when Google reported one. */
 function CreditMeter({ token, path }: { token: string; path: string }) {
-  const { data: u } = useApi<Usage>(token, `/v1/usage?p=${encodeURIComponent(path)}`, { pollMs: 60000 });
+  const { data: u } = useApi<Usage>(token, `/v1/usage?p=${encodeURIComponent(path)}`, { pollMs: 30000 });
   if (!u) return null;
-  const own = u.mode === "own", frac = own ? 1 : u.limit ? u.remaining / u.limit : 0;
-  const level = own ? "ok" : !u.agent_available ? "off" : u.remaining === 0 || frac <= 0.1 ? "red" : frac <= 0.3 ? "yellow" : "ok";
+  const level = { no_key: "off", ok: "ok", limited: "yellow", quota: "red", invalid: "red" }[u.state];
   const color = { ok: "#34d3b4", yellow: "#f5b942", red: "#ef5b5b", off: "#8a96ad" }[level];
-  const C = 2 * Math.PI * 14;
+  const C = 2 * Math.PI * 14, center = u.state === "no_key" ? "+" : u.state === "ok" ? fmtTokens(u.total_tokens) : "!";
   return (
-    <Link href="/settings" className={`credit ${level}`} title={own ? "Using your own Gemini key. Google bills that key, not ConvertIQ." : `AI agent runs left this month. Resets ${u.resets}.`}>
-      <svg viewBox="0 0 36 36" width="38" height="38" aria-hidden="true"><circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255,255,255,.12)" strokeWidth="4" /><circle cx="18" cy="18" r="14" fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - frac)} transform="rotate(-90 18 18)" /><text x="18" y="22" textAnchor="middle" fontSize="11" fontWeight="700" fill={color}>{own ? "\u221e" : u.remaining}</text></svg>
+    <Link href="/settings" className={`credit ${level}`} title={u.has_key ? "Real usage of your Gemini key through ConvertIQ, as reported by Google. Click for details." : "Add your Gemini API key to turn on the AI agent."}>
+      <svg viewBox="0 0 36 36" width="40" height="40" aria-hidden="true"><circle cx="18" cy="18" r="14" fill="none" stroke={color} strokeWidth="4" strokeLinecap="round" strokeDasharray={u.state === "no_key" ? "3 5" : undefined} opacity={u.state === "ok" ? 0.9 : 1} /><text x="18" y="21.5" textAnchor="middle" fontSize={center.length > 3 ? 8.5 : 10.5} fontWeight="700" fill={color}>{center}</text></svg>
       <span className="credit-text">
-        <b>{own ? "Own API key" : u.agent_available ? `${u.remaining} of ${u.limit} runs left` : "AI agent is off"}</b>
-        <small>{own ? `ends ${u.key_last4 ?? ""}, ${u.own_key_runs} runs this month` : "AI agent runs this month"}</small>
-        {level === "yellow" && <em className="credit-warn y">Running low</em>}
-        {level === "red" && <em className="credit-warn r">{u.remaining === 0 ? "Out of runs. Add your key" : "Almost out"}</em>}
+        <b>{u.has_key ? "Gemini key" : "Add your Gemini key"}</b>
+        <small>{u.has_key ? `${fmtTokens(u.total_tokens)} tokens this month, ${u.calls} calls` : "The AI agent is off"}</small>
+        {u.state === "limited" && <em className="credit-warn y">Rate limited, retry after {new Date(u.retry_at ?? "").toLocaleTimeString(undefined, { timeStyle: "short" })}</em>}
+        {u.state === "quota" && <em className="credit-warn r">Daily quota used, resets {fmtWhen(u.retry_at)}</em>}
+        {u.state === "invalid" && <em className="credit-warn r">Google rejected the key</em>}
       </span>
     </Link>
   );

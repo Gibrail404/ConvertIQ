@@ -36,19 +36,46 @@ TOOLS = [{"functionDeclarations": [{
     "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}]}]
 
 
-def gemini_llm(api_key: str, model: str, fallback: str = "gemini-3.5-flash-lite") -> LLM:
+def quota_info(status: int, body: Any) -> dict[str, Any]:
+    """What Google itself said about a failed call: a short reason, how long to wait, and whether a daily quota was hit."""
+    err = (body or {}).get("error") if isinstance(body, dict) else None
+    if not isinstance(err, dict):
+        return {"reason": None, "retry_seconds": None, "daily": False}
+    retry, daily = None, False
+    for d in err.get("details") or []:
+        if not isinstance(d, dict):
+            continue
+        m = re.fullmatch(r"(\d+(?:\.\d+)?)s", str(d.get("retryDelay", "")))
+        if m:
+            retry = int(float(m.group(1))) + 1
+        for v in d.get("violations") or []:
+            if "perday" in str(v.get("quotaId", "")).lower().replace("_", "").replace("-", ""):
+                daily = True
+    return {"reason": str(err.get("message", ""))[:200] or None, "retry_seconds": retry, "daily": daily}
+
+
+def gemini_llm(api_key: str, model: str, fallback: str = "gemini-3.5-flash-lite", on_call: Callable[[dict[str, Any]], None] | None = None) -> LLM:
+    """Gemini over REST. on_call receives, for every HTTP call, the real status, the real token counts Google reports, and any quota detail."""
     def call(contents, tools, system):
         for m in dict.fromkeys([model, fallback]):          # a retired or unavailable model falls back to the lite one
             r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
                            headers={"x-goog-api-key": api_key, "content-type": "application/json"}, timeout=90,
                            json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "tools": tools,
                                  "generationConfig": {"temperature": 0.3}})
+            try:
+                body = r.json()
+            except ValueError:
+                body = {}
+            if on_call:
+                u = (body.get("usageMetadata") or {}) if isinstance(body, dict) else {}
+                on_call({"model": m, "status": r.status_code, "prompt_tokens": int(u.get("promptTokenCount") or 0), "output_tokens": int(u.get("candidatesTokenCount") or 0),
+                         "total_tokens": int(u.get("totalTokenCount") or 0), **quota_info(r.status_code, body)})
             if r.status_code in (404, 400, 429, 503) and m != fallback:
                 continue
             r.raise_for_status()
-            return r.json()
+            return body
         r.raise_for_status()
-        return r.json()
+        return body
     return call
 
 
@@ -178,6 +205,9 @@ def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5
     return recs
 
 
+GEMINI_KEY = re.compile(r"AIza[0-9A-Za-z_\-]{35}")
+
+
 def check_gemini_key(key: str) -> tuple[bool, str]:
     """Ask Google for one model name. It costs nothing and proves the key is real, without sending any store data."""
     try:
@@ -186,4 +216,27 @@ def check_gemini_key(key: str) -> tuple[bool, str]:
         return False, "Could not reach Google to check the key. Try again."
     if r.status_code == 200:
         return True, ""
-    return False, "Google did not accept this key. Check that it is a Gemini API key from Google AI Studio and that it is active."
+    return False, "Google did not accept this key. Use a Gemini API key from Google AI Studio and check that it is active."
+
+
+def gemini_live_check(key: str, model: str, fallback: str = "gemini-3.5-flash-lite") -> dict[str, Any]:
+    """Live look at the key and model from Google: reachable, accepted, and the model's real per-request token limits. Free, sends no store data."""
+    out: dict[str, Any] = {"ok": False, "status": 0, "model": model, "input_token_limit": None, "output_token_limit": None, "reason": None, "retry_seconds": None, "daily": False}
+    for m in dict.fromkeys([model, fallback]):
+        try:
+            r = httpx.get(f"https://generativelanguage.googleapis.com/v1beta/models/{m}", headers={"x-goog-api-key": key}, timeout=15)
+        except httpx.HTTPError:
+            out["reason"] = "Could not reach Google. Try again."
+            return out
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        out["status"] = r.status_code
+        if r.status_code == 200:
+            return {**out, "ok": True, "model": m, "input_token_limit": body.get("inputTokenLimit"), "output_token_limit": body.get("outputTokenLimit")}
+        out.update(quota_info(r.status_code, body))
+        if r.status_code != 404:
+            break
+    out["reason"] = out["reason"] or "Google did not accept this key."
+    return out

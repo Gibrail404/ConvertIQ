@@ -234,3 +234,5 @@ main { width:100%; }
 .plat-chip { padding:10px 20px 10px 12px !important; gap:12px !important; font-size:16px !important; font-weight:600; background:#fff !important; color:#0b1220 !important; border-color:transparent !important; } .plat-chip img { width:30px; height:30px; object-fit:contain; } .marq-row { margin-bottom:12px !important; } .marq-track { animation-duration:60s !important; } .marq-row.rev .marq-track { animation-duration:70s !important; } .plat-title { font-size:13px !important; }
 
 .brand-filter { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
+
+.tag { display:inline-block; margin-left:8px; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(52,211,180,.16); color:#1c8d77; vertical-align:middle; }

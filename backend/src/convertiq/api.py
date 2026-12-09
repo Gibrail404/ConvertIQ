@@ -20,7 +20,7 @@ from . import agent as agent_mod, preview as preview_mod, auth, connectors, refe
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
-from .db import AgentRun, Audit, Event, Experiment, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
+from .db import Audit, Event, Experiment, GeminiUsage, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
 from .safefetch import FetchError
 
 PUBLIC_PREFIXES = ("/v1/collect", "/v1/assign", "/v1/snippet.js")
@@ -110,7 +110,7 @@ def create_app() -> FastAPI:
         if allow:
             resp.headers["Access-Control-Allow-Origin"] = allow
             resp.headers["Access-Control-Allow-Headers"] = "authorization, content-type"
-            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
             if allow != "*":
                 resp.headers["Vary"] = "Origin"
         return resp
@@ -150,15 +150,15 @@ def create_app() -> FastAPI:
 
     @app.get("/v1/usage")
     def usage(s=Depends(db), user: User = Depends(current_user)):
-        return usage_for(s, user.id)
+        return gemini_state(s, user.id)
 
     @app.put("/v1/settings/llm-key")
     def save_llm_key(body: KeyBody, request: Request, s=Depends(db), user: User = Depends(current_user)):
         if not limiter.allow("key:" + user.id, 10, 3600):
             raise HTTPException(429, "Too many attempts. Try again in an hour.")
         key = body.api_key.strip()
-        if not re.fullmatch(r"[A-Za-z0-9_\-]{20,200}", key):
-            raise HTTPException(422, "That does not look like an API key.")
+        if not agent_mod.GEMINI_KEY.fullmatch(key):
+            raise HTTPException(422, "This is not a Gemini API key. Gemini keys start with AIza. Create one in Google AI Studio. Keys from other providers do not work here.")
         ok, why = (app.state.key_check or agent_mod.check_gemini_key)(key)
         if not ok:
             raise HTTPException(422, why)
@@ -168,14 +168,29 @@ def create_app() -> FastAPI:
         else:
             s.add(UserSecret(user_id=user.id, llm_key_enc=auth.encrypt(key), llm_key_last4=key[-4:], llm_model=body.model.strip()))
         s.commit()
-        return usage_for(s, user.id)
+        return gemini_state(s, user.id)
+
+    @app.post("/v1/settings/llm-key/check")
+    def check_llm_key(s=Depends(db), user: User = Depends(current_user)):
+        """Ask Google right now about this user's key and model. Free for the user, and records what Google answers."""
+        if not limiter.allow("keycheck:" + user.id, 30, 3600):
+            raise HTTPException(429, "Too many checks. Try again later.")
+        sec = s.get(UserSecret, user.id)
+        key = auth.decrypt(sec.llm_key_enc) if sec else None
+        if not key:
+            raise HTTPException(404, "No Gemini key saved.")
+        res = (app.state.live_check or agent_mod.gemini_live_check)(key, sec.llm_model or cfg.gemini_model)
+        if res["status"] in (401, 403, 429) or (res["status"] == 400):
+            record_calls(s, user.id, [{"model": res["model"], "status": res["status"], "reason": res.get("reason"), "retry_seconds": res.get("retry_seconds"), "daily": res.get("daily")}])
+            s.commit()
+        return {"check": res, "usage": gemini_state(s, user.id)}
 
     @app.delete("/v1/settings/llm-key")
     def delete_llm_key(s=Depends(db), user: User = Depends(current_user)):
         sec = s.get(UserSecret, user.id)
         if sec:
             s.delete(sec); s.commit()
-        return usage_for(s, user.id)
+        return gemini_state(s, user.id)
 
     @app.get("/v1/meta")
     def meta():
@@ -232,24 +247,47 @@ def create_app() -> FastAPI:
                 "connector": ({"kind": st.connector.get("kind"), "shop": st.connector.get("shop")} if st.connector else None),
                 "audit": ({"id": a.id, "status": a.status, "score": a.score, "created": a.created.isoformat(), "error": a.error} if a else None)}
 
-    llm = agent_mod.gemini_llm(cfg.gemini_api_key, cfg.gemini_model) if cfg.gemini_api_key else None
     app.state.llm_override = None
-    app.state.key_check = None            # tests replace this; by default a key is checked against Google's models list
+    app.state.key_check = None            # tests replace these; by default a key is checked against Google itself
+    app.state.live_check = None
 
     def month_start() -> dt.datetime:
-        n = now()
-        return n.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        return now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-    def usage_for(s, user_id: str) -> dict[str, Any]:
+    def reset_at(info: dict[str, Any]) -> dt.datetime | None:
+        """When Google says the limit lifts: its own retry delay, or for a daily quota the next midnight Pacific time (Google's documented reset)."""
+        if info.get("daily"):
+            from zoneinfo import ZoneInfo
+            pac = dt.datetime.now(ZoneInfo("America/Los_Angeles"))
+            nxt = (pac + dt.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            return nxt.astimezone(dt.timezone.utc).replace(tzinfo=None)
+        return now() + dt.timedelta(seconds=info.get("retry_seconds") or 60)
+
+    def record_calls(s, user_id: str, calls: list[dict[str, Any]]) -> None:
+        for c in calls:
+            limited = c["status"] == 429
+            s.add(GeminiUsage(id=new_id("gu"), user_id=user_id, model=c.get("model", ""), status=c["status"], prompt_tokens=c.get("prompt_tokens", 0), output_tokens=c.get("output_tokens", 0),
+                              total_tokens=c.get("total_tokens", 0), reason=(c.get("reason") or "")[:220], daily=bool(c.get("daily")), retry_at=reset_at(c) if limited else None))
+
+    def gemini_state(s, user_id: str) -> dict[str, Any]:
+        """Everything here was measured: tokens and status come from Google's own responses to calls made with this user's key."""
         sec = s.get(UserSecret, user_id)
-        used = s.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.user_id == user_id, AgentRun.ts >= month_start(), AgentRun.own_key == False)) or 0   # noqa: E712
-        own_runs = s.scalar(select(func.count()).select_from(AgentRun).where(AgentRun.user_id == user_id, AgentRun.ts >= month_start(), AgentRun.own_key == True)) or 0   # noqa: E712
+        out: dict[str, Any] = {"has_key": bool(sec), "key_last4": sec.llm_key_last4 if sec else None, "model": (sec.llm_model if sec and sec.llm_model else cfg.gemini_model),
+                               "state": "no_key", "reason": None, "retry_at": None, "prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0, "calls": 0, "last_call": None, "last_status": None}
+        if not sec:
+            return out
         ms = month_start()
-        reset = (ms.replace(year=ms.year + 1, month=1) if ms.month == 12 else ms.replace(month=ms.month + 1)).date().isoformat()
-        limit = cfg.free_agent_runs
-        return {"mode": "own" if sec else "shared", "agent_available": bool(sec) or llm is not None or app.state.llm_override is not None,
-                "limit": limit, "used": used, "remaining": max(0, limit - used), "own_key_runs": own_runs, "key_last4": sec.llm_key_last4 if sec else None,
-                "model": (sec.llm_model if sec and sec.llm_model else cfg.gemini_model), "resets": reset}
+        ok = (GeminiUsage.user_id == user_id, GeminiUsage.ts >= ms, GeminiUsage.status == 200)
+        pt, ot, tt, n = s.execute(select(func.coalesce(func.sum(GeminiUsage.prompt_tokens), 0), func.coalesce(func.sum(GeminiUsage.output_tokens), 0), func.coalesce(func.sum(GeminiUsage.total_tokens), 0), func.count()).where(*ok)).one()
+        out.update(state="ok", prompt_tokens=int(pt), output_tokens=int(ot), total_tokens=int(tt), calls=int(n))
+        last = s.scalar(select(GeminiUsage).where(GeminiUsage.user_id == user_id).order_by(GeminiUsage.ts.desc()).limit(1))
+        if last:
+            out.update(last_call=last.ts.isoformat() + "Z", last_status=last.status, reason=last.reason or None)
+            if last.status in (401, 403) or (last.status == 400 and "api key" in (last.reason or "").lower()):
+                out["state"] = "invalid"
+            elif last.status == 429 and last.retry_at and last.retry_at > now():
+                out.update(state="quota" if last.daily else "limited", retry_at=last.retry_at.isoformat() + "Z")
+        return out
 
     def do_audit(store_id: str, audit_id: str):
         s = SessionLocal()
@@ -263,23 +301,23 @@ def create_app() -> FastAPI:
                     st.name = res["name"]
                 s.query(Recommendation).filter(Recommendation.store_id == st.id, Recommendation.status == "pending").delete()
                 recs = res["recommendations"]
-                use, own, diag = app.state.llm_override, False, []
-                if use is None:
-                    sec = s.get(UserSecret, st.user_id)
-                    key = auth.decrypt(sec.llm_key_enc) if sec else None
+                use, diag, calls = app.state.llm_override, [], []
+                sec = s.get(UserSecret, st.user_id) if use is None else None
+                if sec:
+                    key = auth.decrypt(sec.llm_key_enc)
                     if key:
-                        use, own = agent_mod.gemini_llm(key, sec.llm_model or cfg.gemini_model), True
-                    elif llm is not None:
-                        if usage_for(s, st.user_id)["remaining"] > 0:
-                            use = llm
-                        else:
-                            diag.append("No AI agent credits left this month. Add your own Gemini key in Settings, or wait for the monthly reset.")
+                        use = agent_mod.gemini_llm(key, sec.llm_model or cfg.gemini_model, on_call=calls.append)
+                elif use is None:
+                    diag.append("The AI agent is off. Add your Gemini API key in Settings to turn it on.")
+                got = None
                 if use is not None and res["pages_sampled"]:
-                    got = agent_mod.run_agent(res, use, st.host, diag=diag)
+                    try:
+                        got = agent_mod.run_agent(res, use, st.host, diag=diag)
+                    finally:
+                        if calls:
+                            record_calls(s, st.user_id, calls)
                     recs = got or recs
-                    if got and app.state.llm_override is None:
-                        s.add(AgentRun(id=new_id("run"), user_id=st.user_id, store_id=st.id, own_key=own))
-                a.result = {**a.result, "agent": {"used": bool(got) if (use is not None and res["pages_sampled"]) else False, "diagnostics": diag[:6]}}
+                a.result = {**a.result, "agent": {"used": bool(got), "diagnostics": diag[:6]}}
                 missing = [r["check_id"] for r in recs if not (r["evidence"] or {}).get("change")]
                 pool = [p["url"] for r in recs for p in (r["evidence"] or {}).get("pages", [])] + [u for r in recs for u in (r["evidence"] or {}).get("examples", [])]
                 defaults = preview_mod.default_changes(missing, list(dict.fromkeys(pool))) if missing else {}
