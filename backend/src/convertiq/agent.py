@@ -36,12 +36,17 @@ TOOLS = [{"functionDeclarations": [{
     "parameters": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}}]}]
 
 
-def gemini_llm(api_key: str, model: str) -> LLM:
+def gemini_llm(api_key: str, model: str, fallback: str = "gemini-3.5-flash-lite") -> LLM:
     def call(contents, tools, system):
-        r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                       headers={"x-goog-api-key": api_key, "content-type": "application/json"}, timeout=60,
-                       json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "tools": tools,
-                             "generationConfig": {"temperature": 0.3}})
+        for m in dict.fromkeys([model, fallback]):          # a retired or unavailable model falls back to the lite one
+            r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
+                           headers={"x-goog-api-key": api_key, "content-type": "application/json"}, timeout=90,
+                           json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "tools": tools,
+                                 "generationConfig": {"temperature": 0.3}})
+            if r.status_code in (404, 400) and m != fallback:
+                continue
+            r.raise_for_status()
+            return r.json()
         r.raise_for_status()
         return r.json()
     return call
@@ -163,9 +168,11 @@ def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5
             if not ch["page_url"] or not ch["page_url"].startswith("http"):
                 ch["page_url"] = urls[0] if urls else ""
             ok_g, bad_g = guard(ch.get("value", ""), facts)
-            if ch["page_url"] and ok_g and selector_matches(ch["page_url"], ch["selector"]):
-                ev["change"] = ch
+            if not ok_g:
+                diag.append("Change dropped, unverified numbers: " + ", ".join(bad_g))
+            elif not (ch["page_url"] and selector_matches(ch["page_url"], ch["selector"])):
+                diag.append(f"Change dropped, selector not on the page: {ch['selector'][:80]}")
             else:
-                diag.append("Change dropped: selector not found on the page or unverified numbers")
+                ev["change"] = ch
         recs.append({"check_id": cid, "title": title[:200], "rationale": why, "test": test, "severity": sev, "evidence": ev})
     return recs
