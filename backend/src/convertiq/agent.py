@@ -9,14 +9,16 @@ Recommendations stay `pending` until a person approves them.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
+import time
 from typing import Any, Callable
 
 import httpx
 from bs4 import BeautifulSoup
 
-from .preview import pick, selector_matches, valid_change
+from .preview import describe_change, pick, valid_change
 from .referee import guard
 from .safefetch import FetchError, fetch
 
@@ -142,66 +144,146 @@ def _json_array(text: str) -> list[dict[str, Any]]:
     return [d for d in data if isinstance(d, dict)]
 
 
-def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5, diag: list[str] | None = None) -> list[dict[str, Any]]:
+class Trace:
+    """Ordered record of what the agent did, shown to the owner as it happens and kept with the audit.
+    Every step is something the code really did (a page read, a verification result): nothing here is decoration."""
+
+    def __init__(self, sink: Callable[[dict[str, Any]], None] | None = None):
+        self.steps: list[dict[str, Any]] = []
+        self.sink = sink
+        self._t0 = time.monotonic()
+
+    def add(self, kind: str, text: str, **extra: Any) -> None:
+        step = {"i": len(self.steps) + 1, "kind": kind, "text": text[:300], "t": round(time.monotonic() - self._t0, 1), **extra}
+        self.steps.append(step)
+        if self.sink:
+            self.sink(step)
+
+
+def _final_text(contents: list[dict[str, Any]], llm: LLM, facts: dict[str, Any], store_host: str, trace: Trace, max_turns: int) -> str:
+    """One conversation turn of the agent: call the model, run the tools it asks for, repeat until it answers in text."""
+    for _ in range(max_turns):
+        out = llm(contents, TOOLS, SYSTEM)
+        parts = (out.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+        calls = [p["functionCall"] for p in parts if "functionCall" in p]
+        if not calls:
+            return "".join(p.get("text", "") for p in parts)
+        contents.append({"role": "model", "parts": parts})
+        replies = []
+        for fc in calls[:3]:
+            url = str((fc.get("args") or {}).get("url", ""))
+            trace.add("read", f"Reading {url.replace('https://', '').replace('http://', '')[:90]}", url=url)
+            page = read_page(url, store_host) if fc.get("name") == "read_page" else {"error": "unknown tool"}
+            if "error" in page:
+                trace.add("observe", f"Blocked or failed: {page['error'][:120]}", ok=False)
+            else:
+                trace.add("observe", f"Saw {len(page['elements'])} selectable elements and {len(page['text'])} characters of text", ok=True)
+            for n in re.findall(r"\d+(?:\.\d+)?", json.dumps(page)):
+                facts.setdefault("page_" + n, float(n))
+            replies.append({"functionResponse": {"name": fc.get("name"), "response": {"result": page}}})
+        contents.append({"role": "user", "parts": replies})
+    return ""
+
+
+def _vet(item: dict[str, Any], valid_checks: set[str], facts: dict[str, Any], pages: dict[str, str]) -> tuple[dict[str, Any] | None, list[str]]:
+    """Verify one proposed recommendation in code. Returns (recommendation or None, problems).
+    Problems on the text drop the item; problems on the change keep the item but without a preview. Both are sent back to the model to fix."""
+    problems: list[str] = []
+    title, why, test = str(item.get("title", "")).strip(), str(item.get("rationale", "")).strip(), str(item.get("test", "")).strip()
+    cid = item.get("check_id")
+    if not (title and why and test) or cid not in valid_checks:
+        return None, [f"missing title, rationale or test, or check_id {cid!r} is not one of the audit's check ids"]
+    ok, bad = guard(" ".join([title, why, test]), facts)
+    if not ok:
+        return None, ["these numbers are not in the audit facts or in a page you read: " + ", ".join(bad) + ". Remove them or use only numbers you were given"]
+    sev = item.get("severity") if item.get("severity") in ("high", "medium", "low") else "medium"
+    urls = [u for u in item.get("evidence_urls", []) if isinstance(u, str)][:4]
+    ev: dict[str, Any] = {"source": "agent", "examples": urls}
+    ch = valid_change(item.get("change"))
+    if item.get("change") and not ch:
+        problems.append("the change is malformed: it needs a selector, an action (text, html, hide, css or append) and a value")
+    if ch:
+        if not ch["page_url"] or not ch["page_url"].startswith("http"):
+            ch["page_url"] = urls[0] if urls else ""
+        ok_g, bad_g = guard(ch.get("value", ""), facts)
+        if not ok_g:
+            problems.append("the change value has numbers that are not in the facts or pages: " + ", ".join(bad_g))
+        elif not ch["page_url"]:
+            problems.append("the change has no page_url")
+        else:
+            if ch["page_url"] not in pages:
+                try:
+                    pg = fetch(ch["page_url"])
+                    pages[ch["page_url"]] = pg.text if pg.status == 200 else ""
+                except FetchError:
+                    pages[ch["page_url"]] = ""
+            seen = describe_change(pages[ch["page_url"]], ch) if pages[ch["page_url"]] else None
+            if seen is None:
+                problems.append(f"selector {ch['selector'][:80]!r} reaches no visible element on {ch['page_url'][:80]}; copy a selector from read_page's elements list")
+            else:
+                ev["change"] = ch
+                ev["verified"] = {**seen, "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    return {"check_id": cid, "title": title[:200], "rationale": why, "test": test, "severity": sev, "evidence": ev}, problems
+
+
+def run_agent(res: dict[str, Any], llm: LLM, store_host: str, max_turns: int = 5, diag: list[str] | None = None,
+              trace: Trace | None = None, max_repairs: int = 2) -> list[dict[str, Any]]:
+    """Plan, read pages, draft, verify in code, and send every failure back to the model to fix (up to max_repairs rounds).
+    Returns validated recommendations in the same shape as the rule-based ones, plus evidence.source = 'agent'. Raises nothing for model trouble: returns []."""
     diag = diag if diag is not None else []
-    """Returns validated recommendations in the same shape as the rule-based ones, plus evidence.source = 'agent'. Raises nothing for model trouble: returns []."""
+    trace = trace or Trace()
     valid_checks = {c["id"] for c in res.get("checks", [])}
     facts = _facts_from_audit(res)
+    failing = [c for c in res.get("checks", []) if c["scope"] == "product" and c["status"] != "pass"]
+    trace.add("plan", f"The audit left {len(failing)} product checks to improve" + (": " + ", ".join(c["id"] for c in failing[:5]) if failing else "") + ". I will read the failing pages, then draft recommendations, then verify each one against the real page.")
     contents: list[dict[str, Any]] = [{"role": "user", "parts": [{"text": "Audit facts:\n" + _summary(res)}]}]
-    final_text = ""
+    pages: dict[str, str] = {}
     try:
-        for _ in range(max_turns):
-            out = llm(contents, TOOLS, SYSTEM)
-            parts = (out.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
-            calls = [p["functionCall"] for p in parts if "functionCall" in p]
-            if not calls:
-                final_text = "".join(p.get("text", "") for p in parts)
+        text = _final_text(contents, llm, facts, store_host, trace, max_turns)
+        items = _json_array(text)
+        diag.append(f"Model proposed {len(items)} items")
+        trace.add("draft", f"The model proposed {len(items)} recommendation(s). Now verifying each one in code.", ok=bool(items))
+        if not items:
+            diag.append("Model returned no JSON list: " + text[:160].replace("\n", " "))
+        accepted: dict[int, dict[str, Any]] = {}
+        pending = list(enumerate(items[:5]))
+        for rnd in range(max_repairs + 1):
+            retry: list[tuple[int, dict[str, Any], list[str]]] = []
+            for idx, item in pending:
+                rec, probs = _vet(item, valid_checks, facts, pages)
+                label = str(item.get("title", "untitled"))[:70]
+                if rec is not None:
+                    accepted[idx] = rec
+                if not probs:
+                    trace.add("check", f"Passed: {label}" + (" (preview verified on the live page)" if rec and rec["evidence"].get("verified") else ""), ok=True)
+                else:
+                    trace.add("check", f"Failed: {label}. {probs[0][:160]}", ok=False)
+                    diag.append(f"Verification problem: {probs[0][:140]}")
+                    retry.append((idx, item, probs))
+            if not retry or rnd == max_repairs:
                 break
-            contents.append({"role": "model", "parts": parts})
-            replies = []
-            for fc in calls[:3]:
-                page = read_page(str((fc.get("args") or {}).get("url", "")), store_host) if fc.get("name") == "read_page" else {"error": "unknown tool"}
-                for n in re.findall(r"\d+(?:\.\d+)?", json.dumps(page)):
-                    facts.setdefault("page_" + n, float(n))
-                replies.append({"functionResponse": {"name": fc.get("name"), "response": {"result": page}}})
-            contents.append({"role": "user", "parts": replies})
+            trace.add("repair", f"Sending {len(retry)} failed item(s) back to the model with the exact reasons (round {rnd + 1} of {max_repairs}).")
+            contents.append({"role": "model", "parts": [{"text": text}]})
+            contents.append({"role": "user", "parts": [{"text": "Verification found problems. Reply with ONLY a JSON array of corrected versions of just these items, same shape. Use only selectors from read_page's elements lists and only numbers from the facts or pages.\n" + "\n".join(f"- {str(i.get('title', ''))[:80]}: {'; '.join(p)}" for _, i, p in retry)}]})
+            text = _final_text(contents, llm, facts, store_host, trace, max_turns)
+            fixed = _json_array(text)
+            pending = []
+            for idx, item, _ in retry:         # match each correction to the item it fixes: same title, else same check id; an unmatched item keeps what it had
+                title, cid = str(item.get("title", "")).strip().lower(), item.get("check_id")
+                match = next((f for f in fixed if str(f.get("title", "")).strip().lower() == title), None) or next((f for f in fixed if f.get("check_id") == cid), None)
+                if match is not None:
+                    pending.append((idx, match))
+        recs = [accepted[k] for k in sorted(accepted)]
     except httpx.HTTPStatusError as e:
         diag.append(f"Gemini HTTP {e.response.status_code}: {e.response.text[:200]}")
+        trace.add("error", f"Gemini answered HTTP {e.response.status_code}. Keeping the rule-based suggestions.", ok=False)
         return []
     except (httpx.HTTPError, KeyError, ValueError) as e:
         diag.append(f"Agent error: {type(e).__name__}: {str(e)[:150]}")
+        trace.add("error", f"Agent stopped: {type(e).__name__}. Keeping the rule-based suggestions.", ok=False)
         return []
-
-    recs: list[dict[str, Any]] = []
-    items = _json_array(final_text)
-    diag.append(f"Model proposed {len(items)} items")
-    if not items:
-        diag.append("Model returned no JSON list: " + final_text[:160].replace("\n", " "))
-    for item in items[:5]:
-        title, why, test = str(item.get("title", "")).strip(), str(item.get("rationale", "")).strip(), str(item.get("test", "")).strip()
-        cid = item.get("check_id")
-        if not (title and why and test) or cid not in valid_checks:
-            diag.append(f"Dropped item: missing fields or unknown check_id {cid!r}")
-            continue
-        ok, bad = guard(" ".join([title, why, test]), facts)
-        if not ok:
-            diag.append("Guard dropped a recommendation, unverified numbers: " + ", ".join(bad))
-            continue
-        sev = item.get("severity") if item.get("severity") in ("high", "medium", "low") else "medium"
-        urls = [u for u in item.get("evidence_urls", []) if isinstance(u, str)][:4]
-        ev: dict[str, Any] = {"source": "agent", "examples": urls}
-        ch = valid_change(item.get("change"))
-        if ch:
-            if not ch["page_url"] or not ch["page_url"].startswith("http"):
-                ch["page_url"] = urls[0] if urls else ""
-            ok_g, bad_g = guard(ch.get("value", ""), facts)
-            if not ok_g:
-                diag.append("Change dropped, unverified numbers: " + ", ".join(bad_g))
-            elif not (ch["page_url"] and selector_matches(ch["page_url"], ch["selector"])):
-                diag.append(f"Change dropped, selector not on the page: {ch['selector'][:80]}")
-            else:
-                ev["change"] = ch
-        recs.append({"check_id": cid, "title": title[:200], "rationale": why, "test": test, "severity": sev, "evidence": ev})
+    n_prev = sum(1 for r in recs if r["evidence"].get("verified"))
+    trace.add("final", f"{len(recs)} recommendation(s) passed verification; {n_prev} have a preview checked against the live page. Nothing runs until you approve it.", ok=bool(recs))
     return recs
 
 

@@ -125,7 +125,7 @@ def test_agent_writes_recommendations_and_guard_drops_invented_numbers(client, u
     client.app.state.llm_override = llm
     st = client.post("/v1/stores", json={"url": store_url}, headers=user).json()
     recs = client.get(f"/v1/stores/{st['id']}/recommendations", headers=user).json()
-    assert llm.calls["n"] == 2                                     # tool call, then answer
+    assert llm.calls["n"] == 4                                     # tool call, answer, then two repair rounds (the model keeps the invented number, so it is dropped)
     assert [r["title"] for r in recs] == ["Show reviews above the add to cart button"]   # invented 37.5% was rejected
     assert recs[0]["evidence"]["source"] == "agent" and recs[0]["status"] == "pending"
 

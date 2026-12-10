@@ -104,7 +104,8 @@ def find_logo(soup: BeautifulSoup, origin: str) -> str | None:
     return urljoin(origin, og["content"]) if og and og.get("content") else None
 
 
-def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
+def run_audit(raw_url: str, max_pages: int = 8, progress: Any = None) -> dict[str, Any]:
+    emit = progress or (lambda *a, **k: None)      # emit(kind, text, **extra): lets a caller show each step as it happens
     origin = normalise_store_url(raw_url)
     base = urlparse(origin)
     origin = f"{base.scheme}://{base.netloc}"
@@ -115,6 +116,7 @@ def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
         raise FetchError(f"Could not open the store: {e}") from None
     if home.status >= 400:
         raise FetchError(f"The store answered with HTTP {home.status}, so it could not be read (it may block automated visitors).")
+    emit("open", f"Opened {base.netloc} in {home.ms} ms", ok=True)
     det = detect(home.text, home.headers)
     soup = BeautifulSoup(home.text, "lxml")
     title = (soup.title.string or "").strip() if soup.title else ""
@@ -138,6 +140,7 @@ def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
         if src and det.platform != src:
             det = Detection(src, LABEL.get(src, src), det.signals + [products[0].source])
     catalog_source = products[0].source if products else None
+    emit("detect", f"Platform: {det.label}" + (f" (read {len(products)} products from {catalog_source})" if products else " (no public product list, using page links)"), ok=True)
     if det.platform in ("shopify", "woocommerce", "magento") and not products:
         notes.append("The public product list was not available (the store may have turned it off), so product pages were found from the sitemap and home page instead.")
 
@@ -157,7 +160,9 @@ def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
             pg = fetch(u)
             if pg.status == 200:
                 pages.append(page_signals(pg, words_by_url.get(u)))
+                emit("page", f"Checked product page {urlparse(u).path[:60]}", ok=True, url=u)
         except FetchError:
+            emit("page", f"Could not read {urlparse(u).path[:60]}", ok=False, url=u)
             continue
     if not pages:
         notes.append("No product pages could be read, so product checks were skipped. The site may block automated visitors or render products only with JavaScript.")
@@ -191,6 +196,7 @@ def run_audit(raw_url: str, max_pages: int = 8) -> dict[str, Any]:
                      "pages": [{"url": p["url"], "title": p["title"], "image": p["image"]} for p in pages if not p[c["id"]]][:4]}})
 
     prices = [p.price for p in products if p.price]
+    emit("score", (f"Counted {len(checks)} checks over {len(pages)} pages. Score {score}" if score is not None else "No product page could be read, so no score"), ok=score is not None)
     return {
         "url": origin, "name": name, "platform": det.platform, "platform_label": det.label, "platform_signals": det.signals,
         "catalog": {"source": catalog_source, "products_read": len(products), "median_price": sorted(prices)[len(prices) // 2] if prices else None,

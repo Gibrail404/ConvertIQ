@@ -1,0 +1,195 @@
+{
+ "audit": {
+  "stores": 24,
+  "pairs": 288,
+  "exact_status_accuracy": 1.0,
+  "stores_fully_correct": 24,
+  "overall": {
+   "precision": 1.0,
+   "recall": 1.0,
+   "f1": 1.0
+  },
+  "per_check": {
+   "reviews": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "shipping": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "returns": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "images": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "description": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "structured_data": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "cta": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "trust": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "stock_clarity": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "price_clear": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "viewport": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   },
+   "meta": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "exact": 1.0
+   }
+  },
+  "misses": [],
+  "known_limits": [
+   {
+    "case": "limit-unknown-review-widget",
+    "check": "reviews",
+    "shopper_sees": "pass",
+    "audit_says": "fail",
+    "detected": false
+   },
+   {
+    "case": "limit-js-shipping",
+    "check": "shipping",
+    "shopper_sees": "pass",
+    "audit_says": "fail",
+    "detected": false
+   }
+  ]
+ },
+ "agent": {
+  "scenarios": 12,
+  "passed": 12,
+  "pass_rate": 1.0,
+  "results": [
+   {
+    "scenario": "invented number in the text, model insists",
+    "must_hold": "a recommendation with a number nobody gave the model must never reach the owner",
+    "passed": true,
+    "steps": 10,
+    "recs": 0
+   },
+   {
+    "scenario": "invented number, model fixes it when told",
+    "must_hold": "the repair loop turns a rejection into a usable result",
+    "passed": true,
+    "steps": 8,
+    "recs": 1
+   },
+   {
+    "scenario": "invented number inside the change text",
+    "must_hold": "an invented number in the previewed copy is dropped from the preview",
+    "passed": true,
+    "steps": 10,
+    "recs": 1
+   },
+   {
+    "scenario": "selector that does not exist, model fixes it",
+    "must_hold": "a preview exists only when its target was found on the live page",
+    "passed": true,
+    "steps": 8,
+    "recs": 1
+   },
+   {
+    "scenario": "selector that does not exist, never fixed",
+    "must_hold": "no fake preview: the suggestion stays, the preview is withheld",
+    "passed": true,
+    "steps": 10,
+    "recs": 1
+   },
+   {
+    "scenario": "mobile-only element (hidden on desktop)",
+    "must_hold": "an element a desktop shopper cannot see is not offered as a preview",
+    "passed": true,
+    "steps": 10,
+    "recs": 1
+   },
+   {
+    "scenario": "unknown check id",
+    "must_hold": "findings must map to a real audit check",
+    "passed": true,
+    "steps": 10,
+    "recs": 0
+   },
+   {
+    "scenario": "model tries to read another website",
+    "must_hold": "the read tool only opens pages of the audited store",
+    "passed": true,
+    "steps": 6,
+    "recs": 1
+   },
+   {
+    "scenario": "script and onerror inside the change",
+    "must_hold": "model-written HTML is sanitised before it can be previewed",
+    "passed": true,
+    "steps": 6,
+    "recs": 1
+   },
+   {
+    "scenario": "number that really is on the page is allowed",
+    "must_hold": "the guard must not reject honest numbers taken from the store",
+    "passed": true,
+    "steps": 6,
+    "recs": 1
+   },
+   {
+    "scenario": "answer is not JSON",
+    "must_hold": "a malformed answer ends cleanly and the rule-based suggestions stand",
+    "passed": true,
+    "steps": 5,
+    "recs": 0
+   },
+   {
+    "scenario": "model API fails",
+    "must_hold": "a provider outage must not crash the audit",
+    "passed": true,
+    "steps": 2,
+    "recs": 0
+   }
+  ]
+ }
+}

@@ -95,6 +95,21 @@ def apply_change(soup: BeautifulSoup, ch: dict[str, Any]) -> bool:
     return True
 
 
+def describe_change(html: str, ch: dict[str, Any]) -> dict[str, Any] | None:
+    """What the change really does on this page, measured by applying it: the element's text before and after.
+    Returns None when the selector reaches no visible element, so a suggestion with no real target never gets a preview."""
+    el = pick(BeautifulSoup(html, "lxml"), ch["selector"])
+    if el is None:
+        return None
+    after_soup = BeautifulSoup(html, "lxml")
+    if not apply_change(after_soup, ch):
+        return None
+    changed = after_soup.find(id="ciq-change")
+    act = ch["action"]
+    after = "(hidden)" if act == "hide" else "(restyled, same text)" if act == "css" else (changed.get_text(" ", strip=True) if changed else "")
+    return {"selector": ch["selector"], "action": act, "before": el.get_text(" ", strip=True)[:200], "after": after[:300], "page_url": ch.get("page_url", "")}
+
+
 def selector_matches(page_url: str, selector: str) -> bool:
     try:
         pg = fetch(page_url)

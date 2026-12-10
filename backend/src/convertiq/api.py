@@ -248,6 +248,7 @@ def create_app() -> FastAPI:
                 "audit": ({"id": a.id, "status": a.status, "score": a.score, "created": a.created.isoformat(), "error": a.error} if a else None)}
 
     app.state.llm_override = None
+    app.state.live_traces = {}            # audit id -> the step list of an audit that is running right now (single process; finished traces live in the audit result)
     app.state.key_check = None            # tests replace these; by default a key is checked against Google itself
     app.state.live_check = None
 
@@ -293,8 +294,10 @@ def create_app() -> FastAPI:
         s = SessionLocal()
         try:
             st, a = s.get(Store, store_id), s.get(Audit, audit_id)
+            tr = agent_mod.Trace()
+            app.state.live_traces[audit_id] = tr.steps
             try:
-                res = run_audit(st.url)
+                res = run_audit(st.url, progress=tr.add)
                 a.result, a.score, a.status = res, res["score"], "done"
                 st.platform = res["platform"]
                 if res["name"] and not st.name:
@@ -312,12 +315,14 @@ def create_app() -> FastAPI:
                 got = None
                 if use is not None and res["pages_sampled"]:
                     try:
-                        got = agent_mod.run_agent(res, use, st.host, diag=diag)
+                        got = agent_mod.run_agent(res, use, st.host, diag=diag, trace=tr)
                     finally:
                         if calls:
                             record_calls(s, st.user_id, calls)
                     recs = got or recs
-                a.result = {**a.result, "agent": {"used": bool(got), "diagnostics": diag[:6]}}
+                if use is None or not res["pages_sampled"]:
+                    tr.add("final", "The AI agent is off, so these suggestions come from the audit rules. Add a Gemini key in Settings to turn the agent on." if use is None else "No product page could be read, so there is nothing to recommend.", ok=False)
+                a.result = {**a.result, "agent": {"used": bool(got), "diagnostics": diag[:6], "trace": tr.steps}}
                 missing = [r["check_id"] for r in recs if not (r["evidence"] or {}).get("change")]
                 pool = [p["url"] for r in recs for p in (r["evidence"] or {}).get("pages", [])] + [u for r in recs for u in (r["evidence"] or {}).get("examples", [])]
                 defaults = preview_mod.default_changes(missing, list(dict.fromkeys(pool))) if missing else {}
@@ -332,6 +337,7 @@ def create_app() -> FastAPI:
                 a.status, a.error = "failed", "The audit hit an unexpected problem. Try again, or try another page of the store."
             s.commit()
         finally:
+            app.state.live_traces.pop(audit_id, None)
             s.close()
 
     @app.post("/v1/stores", status_code=201)
@@ -391,6 +397,18 @@ def create_app() -> FastAPI:
         if not a:
             raise HTTPException(404, "No audit yet.")
         return {"id": a.id, "status": a.status, "score": a.score, "created": a.created.isoformat(), "error": a.error, "result": a.result}
+
+    @app.get("/v1/stores/{store_id}/audit/trace")
+    def audit_trace(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        """What the audit and the agent are doing right now (live), or what they did (saved with the finished audit)."""
+        st = own_store(store_id, user, s)
+        a = s.scalar(select(Audit).where(Audit.store_id == st.id).order_by(Audit.created.desc()).limit(1))
+        if not a:
+            raise HTTPException(404, "No audit yet.")
+        live = app.state.live_traces.get(a.id)
+        if live is not None:
+            return {"audit_id": a.id, "running": True, "steps": list(live)}
+        return {"audit_id": a.id, "running": a.status == "running", "steps": ((a.result or {}).get("agent") or {}).get("trace", [])}
 
     # ---------- connectors (read only) ----------
     def run_connector(st: Store) -> dict[str, Any]:
