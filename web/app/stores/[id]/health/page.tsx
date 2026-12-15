@@ -87,7 +87,7 @@ export default function HealthPage({ params }: { params: Promise<{ id: string }>
   const [tab, setTab] = useState<"overview" | "seo" | "findings">("overview");
   return (
     <>
-      <PageHeader title="Store health" lede={<>Scores computed from findings, each with its evidence. <Link href={`/stores/${id}/catalog`}>Catalog</Link> · <Link href={`/stores/${id}/merch`}>Merchandising</Link> · <Link href={`/stores/${id}`}>Audit</Link> · <Link href="/rules">Rules</Link></>} />
+      <PageHeader title="Store health" lede={<>Scores computed from findings, each with its evidence. <Link href={`/stores/${id}/catalog`}>Catalog</Link> · <Link href={`/stores/${id}/merch`}>Merchandising</Link> · <Link href={`/stores/${id}/opportunities`}>Opportunities</Link> · <Link href={`/stores/${id}`}>Audit</Link> · <Link href="/rules">Rules</Link></>} />
       {ov.error ? <ErrorBox message={ov.error} onRetry={ov.reload} /> : ov.loading && !ov.data ? <Loading what="Loading" /> : !ov.data?.run_id ? (
         <EmptyViz icon={ICONS.pulse} title="Nothing to score yet" text="Read the store's catalog first. ConvertIQ then checks the catalog and SEO and scores them." href={`/stores/${id}/catalog`} cta="Read the catalog" />
       ) : (

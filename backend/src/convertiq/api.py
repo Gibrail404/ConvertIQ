@@ -527,8 +527,17 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
                              "membership_partial": bool((run.stats or {}).get("membership_partial")), "stopped_at_time_budget": bool((run.stats or {}).get("budget_hit")),
                              "robots": (run.stats or {}).get("robots"), "pages_discovered": (run.stats or {}).get("pages_discovered")}}
 
+    def llm_for(s, user_id: str):
+        """The model to use for this user: a test override, else their own Gemini key, else none (the product works without one)."""
+        calls: list[dict[str, Any]] = []
+        if app.state.llm_override is not None:
+            return app.state.llm_override, calls
+        sec = s.get(UserSecret, user_id)
+        key = auth.decrypt(sec.llm_key_enc) if sec else ""
+        return (agent_mod.gemini_llm(key, sec.llm_model or cfg.gemini_model, on_call=calls.append), calls) if key else (None, calls)
+
     from types import SimpleNamespace
-    intel_mod.register(app, SimpleNamespace(db=db, current_user=current_user, own_store=own_store, readable_run=readable_run, limiter=limiter, SessionLocal=SessionLocal, submit=submit))
+    intel_mod.register(app, SimpleNamespace(llm_for=llm_for, record_calls=record_calls, db=db, current_user=current_user, own_store=own_store, readable_run=readable_run, limiter=limiter, SessionLocal=SessionLocal, submit=submit))
 
     # ---------- connectors (read only) ----------
     def run_connector(st: Store) -> dict[str, Any]:

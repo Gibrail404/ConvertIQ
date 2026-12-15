@@ -104,3 +104,8 @@ export type MerchView = { run_id: string | null; collections: CollectionMetric[]
 export type LayoutPreview = { objective: string; description: string; moved: number; total: number; before: string[]; after: string[]; products: Record<string, { title: string; price: number | null; in_stock: boolean | null; image: string | null }>; label: string };
 export type ClusterT = { id: number; kind: "exact" | "near" | "variant"; score: number; size: number; signature: string; products: { url: string; title: string; price: number | null }[] };
 export type ClusterList = { run_id: string | null; counts: Record<string, number>; items: ClusterT[]; explain?: Record<string, string> };
+
+// ---- growth opportunities (Phase 4) ----
+export type Explanation = { source: "ai" | "rules"; summary: string; why_it_matters: string; steps: string[]; evidence_ids: string[]; problems: string[] };
+export type OpportunityT = { id: string; key: string; title: string; area: string; severity: "high" | "medium" | "low"; affected: number; of_total: number; impact_kind: "observed" | "estimated" | "measured"; impact_label: string; assumptions: string[]; confidence: number; effort: number; priority: number; status: "open" | "done" | "dismissed" | "resolved"; action: string; evidence: { rules: Record<string, number>; examples: { finding_id: number | null; rule_id: string; entity_ref: string; detail: Record<string, string | number> }[] }; explanation: Explanation | null; experiment_id: string | null; verification?: string };
+export type OpportunityList = { view: string; counts: Record<string, number>; items: OpportunityT[] };

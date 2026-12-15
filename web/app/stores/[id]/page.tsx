@@ -41,7 +41,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
   return (
     <>
       <PageHeader title={st.name || st.host} lede={<><a href={st.url} target="_blank" rel="noreferrer">{st.host}</a> <PlatformBadge platform={st.platform} /></>}
-        action={<div className="row" style={{ marginTop: 0 }}><Link className="btn" href={`/stores/${id}/health`}>Health</Link><Link className="btn" href={`/stores/${id}/merch`}>Merchandising</Link><Link className="btn" href={`/stores/${id}/catalog`}>Catalog</Link><button type="button" className="btn" onClick={rerun} disabled={running}>{running ? "Auditing" : "Run audit again"}</button><button type="button" className="btn danger" onClick={remove}>Delete</button></div>} />
+        action={<div className="row" style={{ marginTop: 0 }}><Link className="btn" href={`/stores/${id}/opportunities`}>Opportunities</Link><Link className="btn" href={`/stores/${id}/health`}>Health</Link><Link className="btn" href={`/stores/${id}/merch`}>Merchandising</Link><Link className="btn" href={`/stores/${id}/catalog`}>Catalog</Link><button type="button" className="btn" onClick={rerun} disabled={running}>{running ? "Auditing" : "Run audit again"}</button><button type="button" className="btn danger" onClick={remove}>Delete</button></div>} />
 
       <AgentTrace token={session.token} storeId={id} running={!!running} />
       {a?.status === "failed" && <AuditError message={a.error ?? "The audit failed."} host={st.host} onRetry={rerun} />}

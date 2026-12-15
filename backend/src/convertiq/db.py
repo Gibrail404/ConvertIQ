@@ -333,3 +333,32 @@ class ClusterDismissal(Base):
     signature: Mapped[str] = mapped_column(String(24))
     created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     __table_args__ = (UniqueConstraint("store_id", "signature", name="uq_dismissal"),)
+
+
+class Opportunity(Base):
+    """A ranked piece of work for a store, grouped from findings. One row per store and key, updated each analysis so its status survives."""
+    __tablename__ = "opportunities"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(60))
+    run_id: Mapped[str] = mapped_column(String(32), default="")                       # the crawl run that last saw it
+    title: Mapped[str] = mapped_column(String(200))
+    area: Mapped[str] = mapped_column(String(12))                                     # catalog | seo | conversion | merch
+    rule_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    affected: Mapped[int] = mapped_column(Integer, default=0)
+    of_total: Mapped[int] = mapped_column(Integer, default=0)
+    severity: Mapped[str] = mapped_column(String(8), default="medium")
+    impact_kind: Mapped[str] = mapped_column(String(10), default="observed")         # observed | estimated | measured
+    impact_label: Mapped[str] = mapped_column(String(300), default="")
+    assumptions: Mapped[list[str]] = mapped_column(JSON, default=list)               # required when impact_kind is estimated
+    confidence: Mapped[float] = mapped_column(Float, default=0.7)
+    effort: Mapped[int] = mapped_column(Integer, default=2)                          # 1 low, 2 medium, 3 high
+    priority: Mapped[float] = mapped_column(Float, default=0.0)
+    status: Mapped[str] = mapped_column(String(10), default="open")                   # open | dismissed | done | resolved
+    action: Mapped[str] = mapped_column(Text, default="")
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    explanation: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    experiment_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    updated: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    __table_args__ = (UniqueConstraint("store_id", "key", name="uq_opportunity_key"),)

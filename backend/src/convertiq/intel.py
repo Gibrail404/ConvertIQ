@@ -7,8 +7,8 @@ from typing import Any
 from fastapi import Depends, HTTPException
 from sqlalchemy import func, select
 
-from . import analysis, merch as merch_mod, rules as R, similarity
-from .db import ClusterDismissal, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
+from . import analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
+from .db import ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
 
 SEO_CATEGORIES = [
     ("Titles", ["seo.missing_title", "seo.title_length", "seo.duplicate_title"]),
@@ -212,3 +212,66 @@ def register(app, ctx: SimpleNamespace) -> None:
         if not me:
             raise HTTPException(404, "Product not found.")
         return {"url": url, "similar": idx.search(me.title, max(1, min(k, 20)), me.price, me.vendor, exclude_url=url)}
+
+
+    # ---------- growth opportunities ----------
+    def op_out(o: Opportunity) -> dict[str, Any]:
+        return {"id": o.id, "key": o.key, "title": o.title, "area": o.area, "severity": o.severity, "affected": o.affected, "of_total": o.of_total, "impact_kind": o.impact_kind, "impact_label": o.impact_label,
+                "assumptions": o.assumptions or [], "confidence": o.confidence, "effort": o.effort, "priority": o.priority, "status": o.status, "action": o.action, "evidence": o.evidence, "explanation": o.explanation,
+                "experiment_id": o.experiment_id, "updated": o.updated.isoformat()}
+
+    @app.get("/v1/opportunity-model")
+    def opportunity_model():
+        return opp_mod.model_description()
+
+    @app.get("/v1/stores/{store_id}/opportunities")
+    def opportunities(store_id: str, view: str = "recommended", s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        rows = list(s.scalars(select(Opportunity).where(Opportunity.store_id == st.id)))
+        rows.sort(key=lambda o: -o.priority)
+        if view == "recommended":
+            rows = [o for o in rows if o.status == "open"][:5]
+        elif view == "verification":
+            rows = [o for o in rows if o.status in ("done", "resolved")]
+        elif view != "all":
+            raise HTTPException(422, "view must be recommended, all or verification.")
+        items = []
+        for o in rows:
+            d = op_out(o)
+            if view == "verification":
+                d["verification"] = "No longer found in the latest read." if o.status == "resolved" else "Marked done, but the latest read still finds it. Read the store again after the change."
+            items.append(d)
+        counts = dict(s.execute(select(Opportunity.status, func.count()).where(Opportunity.store_id == st.id).group_by(Opportunity.status)).all())
+        return {"view": view, "counts": counts, "items": items}
+
+    def _op(s, st, oid: str) -> Opportunity:
+        o = s.get(Opportunity, oid)
+        if not o or o.store_id != st.id:
+            raise HTTPException(404, "Not found.")
+        return o
+
+    @app.post("/v1/stores/{store_id}/opportunities/{oid}/status")
+    def set_status(store_id: str, oid: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        o = _op(s, st, oid)
+        new = str(body.get("status", ""))
+        if new not in ("open", "done", "dismissed"):
+            raise HTTPException(422, "status must be open, done or dismissed.")
+        o.status = new
+        s.commit()
+        return op_out(o)
+
+    @app.post("/v1/stores/{store_id}/opportunities/{oid}/diagnose")
+    def diagnose_op(store_id: str, oid: str, s=Depends(db), user: User = Depends(current_user)):
+        """Explain the opportunity. Uses the owner's Gemini key when set; otherwise (or if the AI text fails the checks) the rule-based explanation."""
+        st = own_store(store_id, user, s)
+        o = _op(s, st, oid)
+        if not ctx.limiter.allow("diagnose:" + user.id, 40, 3600):
+            raise HTTPException(429, "Too many explanations this hour. Try again later.")
+        llm, calls = ctx.llm_for(s, user.id)
+        out = diagnose_mod.diagnose(op_out(o), llm)
+        if calls:
+            ctx.record_calls(s, user.id, calls)
+        o.explanation = out
+        s.commit()
+        return out

@@ -62,7 +62,7 @@ def gemini_llm(api_key: str, model: str, fallback: str = "gemini-3.5-flash-lite"
         for m in dict.fromkeys([model, fallback]):          # a retired or unavailable model falls back to the lite one
             r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
                            headers={"x-goog-api-key": api_key, "content-type": "application/json"}, timeout=90,
-                           json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, "tools": tools,
+                           json={"systemInstruction": {"parts": [{"text": system}]}, "contents": contents, **({"tools": tools} if tools else {}),
                                  "generationConfig": {"temperature": 0.3}})
             try:
                 body = r.json()

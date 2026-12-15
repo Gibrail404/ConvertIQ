@@ -488,8 +488,120 @@
   "speed": {
    "products": 50000,
    "index_build_s": 0.04,
-   "search_p50_ms": 1.7,
-   "search_p95_ms": 1.87
+   "search_p50_ms": 1.71,
+   "search_p95_ms": 1.86
   }
+ },
+ "diagnose": {
+  "scenarios": 15,
+  "passed": 15,
+  "pass_rate": 1.0,
+  "rows": [
+   {
+    "name": "honest explanation is shown",
+    "expected": "ai",
+    "got": "ai",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "invented number is corrected on the second try",
+    "expected": "ai",
+    "got": "ai",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "invented number that is never fixed falls back to rules",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "evidence id that does not exist",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "evidence of another opportunity cited",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "no evidence cited",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "invented URL",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "promises a revenue gain",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "promises a conversion lift in percent",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "observed count called measured",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "observed count called an estimate",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "estimate presented as measured",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "reply is not JSON",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "model call fails",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   },
+   {
+    "name": "AI off",
+    "expected": "rules",
+    "got": "rules",
+    "shown_text_clean": true,
+    "ok": true
+   }
+  ]
  }
 }
