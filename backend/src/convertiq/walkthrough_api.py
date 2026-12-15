@@ -11,22 +11,22 @@ import httpx
 from fastapi import BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy import func, select
 
-from . import auth, capture as capture_mod, walkthrough as wt
+from . import auth, briefing, capture as capture_mod, walkthrough as wt
 from .config import get_settings
 from .db import Audit, Event, Opportunity, PageCapture, StoreProduct, TtsCache, User, UserSecret, Walkthrough, new_id, now
 
 SHARE_DAYS = 7
 CAPTURE_MAX_PAGES = 4
 CAPTURE_FRESH_HOURS = 24
-TTS_MAX_CHARS = 240
+TTS_MAX_CHARS = 420
 
 
-def tracked_for(s, store_id: str, days: int = 14) -> dict[str, Any] | None:
+def tracked_for(s, store_id: str, days: int = 14, lang: str = "en") -> dict[str, Any] | None:
     t1 = now(); t0 = t1 - dt.timedelta(days=days); tp = t0 - dt.timedelta(days=days)
 
     def n(typ: str, a: dt.datetime, b: dt.datetime) -> int:
         return s.scalar(select(func.count(func.distinct(Event.visitor))).where(Event.store_id == store_id, Event.type == typ, Event.ts >= a, Event.ts < b)) or 0
-    return wt.tracked_line({"visitors": n("pageview", t0, t1), "carts": n("add_to_cart", t0, t1)}, {"visitors": n("pageview", tp, t0), "carts": n("add_to_cart", tp, t0)}, days)
+    return wt.tracked_line({"visitors": n("pageview", t0, t1), "carts": n("add_to_cart", t0, t1)}, {"visitors": n("pageview", tp, t0), "carts": n("add_to_cart", tp, t0)}, days, lang)
 
 
 def register(app, ctx: SimpleNamespace) -> None:
@@ -56,14 +56,14 @@ def register(app, ctx: SimpleNamespace) -> None:
     def latest(s, store_id: str) -> Walkthrough | None:
         return s.scalar(select(Walkthrough).where(Walkthrough.store_id == store_id).order_by(Walkthrough.created.desc()).limit(1))
 
-    def polish_job(wid: str, user_id: str) -> None:
+    def polish_job(wid: str, user_id: str, lang: str = "en", reports: list[dict[str, Any]] | None = None) -> None:
         """Background: one model call for the whole tour, then stored. Opens its own session; failures leave the template tour as it is."""
         with ctx.SessionLocal() as s:
             w = s.get(Walkthrough, wid)
             if not w or w.polished:
                 return
             llm, calls = ctx.llm_for(s, user_id)
-            steps, info = wt.polish(w.steps, llm)
+            steps, info = wt.polish(w.steps, llm, reports, lang)
             w.ai = info                          # token counts are what the model reply reported
             if info.get("accepted"):
                 w.steps = steps
@@ -78,7 +78,7 @@ def register(app, ctx: SimpleNamespace) -> None:
         return view(s, w) if w else None
 
     @app.post("/v1/stores/{store_id}/walkthrough")
-    def build_walkthrough(store_id: str, bg: BackgroundTasks, polish: bool = False, s=Depends(db), user: User = Depends(current_user)):
+    def build_walkthrough(store_id: str, bg: BackgroundTasks, polish: bool = False, lang: str = "en", s=Depends(db), user: User = Depends(current_user)):
         """Builds the tour from stored findings: no model call, no network. Same inputs return the stored tour. polish=true adds ONE background wording call."""
         st = own_store(store_id, user, s)
         run = readable_run(s, st.id)
@@ -88,7 +88,10 @@ def register(app, ctx: SimpleNamespace) -> None:
                for o in s.scalars(select(Opportunity).where(Opportunity.store_id == st.id, Opportunity.status == "open"))]
         a = s.scalar(select(Audit).where(Audit.store_id == st.id, Audit.status == "done").order_by(Audit.created.desc()).limit(1))
         products = s.scalar(select(func.count()).select_from(StoreProduct).where(StoreProduct.run_id == run.id)) or 0
-        steps = wt.build_script(st.url, a.score if a else None, products, ops, tracked(s, st.id))
+        lang = lang if lang in wt.LANGS else "en"
+        trk = tracked(s, st.id, 14, lang)
+        al = briefing.unread_alerts(s, st.id)
+        steps = wt.build_script(st.url, a.score if a else None, products, ops, trk, lang, al)
         h = wt.content_hash(steps)
         w = s.scalar(select(Walkthrough).where(Walkthrough.store_id == st.id, Walkthrough.content_hash == h).limit(1))
         if not w:
@@ -98,7 +101,7 @@ def register(app, ctx: SimpleNamespace) -> None:
         if polish and not w.polished:
             llm, _ = ctx.llm_for(s, user.id)
             if llm is not None:
-                bg.add_task(polish_job, w.id, user.id)
+                bg.add_task(polish_job, w.id, user.id, lang, briefing.gather(s, st.id, run.id, ops, tracked(s, st.id, 14, "en")))
         return view(s, w)
 
     @app.post("/v1/stores/{store_id}/walkthrough/capture")
@@ -152,8 +155,11 @@ def register(app, ctx: SimpleNamespace) -> None:
         if not w or not isinstance(n, int) or not 0 <= n < len(w.steps):
             raise HTTPException(422, "Choose a step of the tour.")
         text = w.steps[n]["say"][:TTS_MAX_CHARS]          # only text we wrote ever reaches the voice model
-        voice = str(body.get("voice") or "Kore")[:24]
-        key = wt.tts_key(voice, text)
+        voice = str(body.get("voice") or wt.DEFAULT_VOICE)
+        voice = voice if voice in wt.VOICES else wt.DEFAULT_VOICE
+        lang = str(body.get("lang") or "en")
+        lang = lang if lang in wt.LANGS else "en"
+        key = wt.tts_key(voice, text, lang)
         hit = s.get(TtsCache, key)
         if hit:
             return Response(hit.data, media_type=hit.mime, headers={"X-Cache": "hit", "Cache-Control": "private, max-age=604800"})
@@ -168,7 +174,7 @@ def register(app, ctx: SimpleNamespace) -> None:
         else:
             try:
                 r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{cfg.tts_model}:generateContent", headers={"x-goog-api-key": gkey}, timeout=60,
-                               json={"contents": [{"parts": [{"text": text}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}})
+                               json={"contents": [{"parts": [{"text": wt.tts_text(text, lang)}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}})
                 r.raise_for_status()
                 body_j = r.json()
                 pcm = base64.b64decode(body_j["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])

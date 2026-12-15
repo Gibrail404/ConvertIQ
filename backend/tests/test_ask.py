@@ -134,3 +134,37 @@ def test_unscanned_store_asks_for_a_scan(client, user):
         assert "Scan the store first" in A(client, user, sid, "which products are out of stock")["answer"]
     finally:
         stop()
+
+
+def test_report_intent_collects_every_agents_findings_with_no_model(client, user, scanned):
+    m = Model()
+    client.app.state.llm_override = m
+    r = A(client, user, scanned, "give me a full report")
+    assert m.calls == 0 and r["source"] == "rules" and "Catalog reader:" in r["answer"] and "Tracker:" in r["answer"] and r["tools"][0]["name"] == "agent_reports"
+
+
+def test_hindi_questions_are_routed_and_never_share_a_cache_key():
+    assert ask.route("कौन से प्रोडक्ट स्टॉक में नहीं हैं")[0] == "out_of_stock"
+    assert ask.route("सबसे पहले क्या ठीक करूँ")[0] == "priorities"
+    assert ask.cache_key("r", "कौन सा प्रोडक्ट सबसे सस्ता") != ask.cache_key("r", "मेरा स्कोर कितना है")
+
+
+def test_hindi_answer_is_translated_once_checked_and_cached(client, user, scanned):
+    _with_key(client, user)
+    seen = {"n": 0}
+
+    def llm(contents, tools, system):
+        seen["n"] += 1
+        d = json.loads(contents[0]["parts"][0]["text"])
+        return {"candidates": [{"content": {"parts": [{"text": json.dumps({"answer": "हिंदी: " + d["answer"], "say": "हिंदी: " + d["say"]}, ensure_ascii=False)}]}}], "usageMetadata": {"promptTokenCount": 90, "candidatesTokenCount": 40}}
+    client.app.state.llm_override = llm
+    a = A(client, user, scanned, "what is my score", lang="hi")
+    b = A(client, user, scanned, "what is my score", lang="hi")
+    assert a["lang"] == "hi" and a["answer"].startswith("हिंदी") and seen["n"] == 1 and b["answer"] == a["answer"]
+
+
+def test_translation_that_changes_a_number_is_dropped(client, user, scanned):
+    _with_key(client, user)
+    client.app.state.llm_override = lambda c, t, s: {"candidates": [{"content": {"parts": [{"text": json.dumps({"answer": "आपका स्कोर 99 है", "say": "आपका स्कोर 99 है"}, ensure_ascii=False)}]}}]}
+    r = A(client, user, scanned, "what is my score", lang="hi")
+    assert r["lang"] == "en" and "99" not in r["answer"]

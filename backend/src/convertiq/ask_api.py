@@ -10,7 +10,7 @@ import httpx
 from fastapi import Depends, HTTPException, Response
 from sqlalchemy import select
 
-from . import ask as ask_mod, auth, walkthrough as wt
+from . import ask as ask_mod, auth, briefing, walkthrough as wt
 from .config import get_settings
 from .db import Audit, AskAnswer, AskCache, TtsCache, User, UserSecret, new_id
 from .walkthrough_api import tracked_for
@@ -32,6 +32,7 @@ def register(app, ctx: SimpleNamespace) -> None:
             raise HTTPException(422, "Ask a question.")
         if not ctx.limiter.allow("ask:" + user.id, ROUTER_PER_HOUR, 3600):
             raise HTTPException(429, "That is a lot of questions in an hour. Try again in a little while.")
+        lang = "hi" if body.get("lang") == "hi" else "en"
         context = body.get("context") if isinstance(body.get("context"), dict) else {}
         base = f"/stores/{st.id}"
         run = readable_run(s, st.id)
@@ -46,6 +47,9 @@ def register(app, ctx: SimpleNamespace) -> None:
                 intent, params = routed
                 if intent == "score":
                     params = {**params, "score": a.score if a else None}
+                if intent == "report":
+                    ops = [{"id": o.id, "key": o.key, "title": o.title, "affected": o.affected, "of_total": o.of_total, "priority": o.priority} for o in ask_mod.open_opps(s, st.id)]
+                    params = {**params, "reports": briefing.gather(s, st.id, run.id, ops, tracked_for(s, st.id))}
                 res = ask_mod.answer_rules(s, st, run.id, intent, params, base, tracked_for(s, st.id) if intent == "traffic" else None)
             if res is None:                                                # the router could not place it: cache, then the model, then an honest fallback
                 key = ask_mod.cache_key(run.id, q)
@@ -73,10 +77,24 @@ def register(app, ctx: SimpleNamespace) -> None:
                             source = "fallback"
                             res = {**res, "answer": ask_mod.FALLBACK, "say": ask_mod.FALLBACK, "actions": []}
                         res["ai"] = {**(res.get("ai") or {}), "prompt_tokens": sum(c.get("prompt_tokens", 0) for c in calls), "output_tokens": sum(c.get("output_tokens", 0) for c in calls)}
+        spoken = "en"
+        if lang == "hi" and res.get("answer") and res.get("intent") not in ("empty",):
+            lkey = ask_mod.cache_key("loc-hi", res["answer"])
+            hit = s.get(AskCache, lkey)
+            if hit:
+                res = {**res, **hit.payload}; spoken = "hi"
+            else:
+                llm, calls = ctx.llm_for(s, user.id)
+                if llm is not None and ctx.limiter.allow("ask-loc:" + user.id, MODEL_PER_HOUR * 2, 3600):
+                    loc, _u = ask_mod.localize(llm, res["answer"], res.get("say") or res["answer"])
+                    ctx.record_calls(s, user.id, calls)
+                    if loc:
+                        s.add(AskCache(key=lkey, store_id=st.id, payload=loc))
+                        res = {**res, **loc}; spoken = "hi"
         aid = new_id("aq")
         s.add(AskAnswer(id=aid, store_id=st.id, user_id=user.id, question=q, answer=res["answer"], say=res.get("say") or res["answer"], source=source))
         s.commit()
-        return {"id": aid, "answer": res["answer"], "say": res.get("say") or res["answer"], "cards": res.get("cards", []), "actions": res.get("actions", []), "source": source, "intent": res.get("intent"),
+        return {"id": aid, "answer": res["answer"], "say": res.get("say") or res["answer"], "cards": res.get("cards", []), "actions": res.get("actions", []), "source": source, "intent": res.get("intent"), "lang": spoken,
                 "tools": res.get("tools", []), "ai": res.get("ai") or {"calls": 0, "prompt_tokens": 0, "output_tokens": 0}, "ms": round((time.perf_counter() - t0) * 1000)}
 
     @app.post("/v1/stores/{store_id}/ask/audio")
@@ -87,8 +105,11 @@ def register(app, ctx: SimpleNamespace) -> None:
         if not a or a.store_id != st.id:
             raise HTTPException(404, "Not found.")
         text = (a.say or a.answer)[:600]
-        voice = str(body.get("voice") or "Kore")[:24]
-        key = wt.tts_key(voice, text)
+        voice = str(body.get("voice") or wt.DEFAULT_VOICE)
+        voice = voice if voice in wt.VOICES else wt.DEFAULT_VOICE
+        lang = str(body.get("lang") or "en")
+        lang = lang if lang in wt.LANGS else "en"
+        key = wt.tts_key(voice, text, lang)
         hit = s.get(TtsCache, key)
         if hit:
             return Response(hit.data, media_type=hit.mime, headers={"X-Cache": "hit"})
@@ -103,7 +124,7 @@ def register(app, ctx: SimpleNamespace) -> None:
         else:
             try:
                 r = httpx.post(f"https://generativelanguage.googleapis.com/v1beta/models/{cfg.tts_model}:generateContent", headers={"x-goog-api-key": gkey}, timeout=60,
-                               json={"contents": [{"parts": [{"text": text}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}})
+                               json={"contents": [{"parts": [{"text": wt.tts_text(text, lang)}]}], "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}})
                 r.raise_for_status()
                 j = r.json()
                 pcm = base64.b64decode(j["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])

@@ -24,11 +24,13 @@ def scanned(client, user):
 class Counting:
     """A fake model that counts calls and returns whatever it was given."""
     def __init__(self, lines=None, raw=None):
-        self.calls, self.lines, self.raw = 0, lines, raw
+        self.calls, self.lines, self.raw, self.payload = 0, lines, raw, None
 
     def __call__(self, contents, tools, system):
         self.calls += 1
-        brief = json.loads(contents[0]["parts"][0]["text"])
+        payload = json.loads(contents[0]["parts"][0]["text"])
+        self.payload = payload
+        brief = [{"i": b["i"], "line": b["draft"]} for b in payload["steps"]]
         lines = self.lines(brief) if callable(self.lines) else (self.lines if self.lines is not None else [b["line"] for b in brief])
         text = self.raw if self.raw is not None else json.dumps({"lines": lines})
         return {"candidates": [{"content": {"parts": [{"text": text}]}}], "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 60, "totalTokenCount": 180}}
@@ -128,3 +130,28 @@ def test_owner_only(client, user, scanned):
     other = client.post("/v1/auth/signup", json={"email": "b@example.com", "password": "password123", "name": "Bo"}).json()["token"]
     h = {"Authorization": "Bearer " + other}
     assert client.post(f"/v1/stores/{scanned}/walkthrough", headers=h).status_code in (403, 404)
+
+
+def test_hindi_tour_is_built_in_hindi_with_the_same_facts(client, user, scanned):
+    en = client.post(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
+    hi = client.post(f"/v1/stores/{scanned}/walkthrough?lang=hi", headers=user).json()
+    assert hi["id"] != en["id"] and any("\u0900" <= c <= "\u097f" for c in hi["steps"][0]["say"])
+    for a, b in zip(en["steps"], hi["steps"]):
+        assert a["facts"] == b["facts"] and a["key"] == b["key"]
+
+
+def test_narrator_gets_every_agents_report_and_is_still_checked(client, user, scanned):
+    m = Counting(lines=lambda brief: [b["line"] for b in brief])
+    client.app.state.llm_override = m
+    client.post(f"/v1/stores/{scanned}/walkthrough?polish=true", headers=user)
+    agents = {r["agent"] for r in m.payload["reports"]}
+    assert {"Catalog reader", "Conversion auditor", "Tracker"} <= agents and m.payload["language"] == "English"
+    assert all(s["agent"] for s in m.payload["steps"])
+
+
+def test_narrator_cannot_use_a_number_no_report_holds(client, user, scanned):
+    m = Counting(lines=lambda brief: [b["line"] + " That is 4821 shoppers." for b in brief])
+    client.app.state.llm_override = m
+    client.post(f"/v1/stores/{scanned}/walkthrough?polish=true", headers=user)
+    got = client.get(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
+    assert got["ai"]["accepted"] == 0 and all("4821" not in s["say"] for s in got["steps"])

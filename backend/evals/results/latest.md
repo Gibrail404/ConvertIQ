@@ -76,13 +76,13 @@ Behaviour tests (in `tests/test_crawl_queue.py`, run by pytest): robots.txt disa
 60 generated tours (up to 5 steps each). Offline, no model.
 
 - Spoken numbers not found in the facts: **0**. Outcome promises: **0**. Lines over the length cap: **0**.
-- Default tour: **0 model calls**, build time p95 **0.081 ms**.
-- Optional wording pass: **1 call for the whole tour**, output at most 126 tokens (cap 320).
+- Default tour: **0 model calls**, build time p95 **0.088 ms**.
+- Optional wording pass: **1 call for the whole tour**, output at most 198 tokens (cap 700).
 - Hostile wording (invented number, promised sales, added link, wrong line count): **4 of 4 rejected**, template text kept.
 
 ## 10. Ask (voice agent): router coverage and speed
 
 39 everyday phrasings: 35 that the router should place and 4 open questions that must go to the model.
 
-- Placed correctly: **39 of 39**. Router time p95: **0.031 ms**, 0 model tokens.
+- Placed correctly: **39 of 39**. Router time p95: **0.027 ms**, 0 model tokens.
 

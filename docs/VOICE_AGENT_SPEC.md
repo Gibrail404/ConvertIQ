@@ -47,3 +47,10 @@ Limits: 30 model questions per user per hour, 120 router questions per hour. Eve
 ## Not in this version
 
 No actions that change the store (say "fix it" and you get the draft link, you approve). No memory across sessions beyond the last intent. No streaming of partial answers; the orb shows the thinking state until the answer arrives.
+
+## Update: language, team report, voice popup
+
+* Clicking Ask or Walk me through it opens a popup: language (English or Hindi) and a Gemini female voice (Aoede, Kore, Leda, Zephyr). The choice is remembered.
+* New intent `report` ("give me the full report", "रिपोर्ट सुनाओ"): collects the specialist agents' reports (catalog reader, conversion auditor, monitor, tracker) from stored data, 0 tokens.
+* Hindi questions are routed by Devanagari patterns, so they cost 0 tokens too. Hindi answers: built in English from data, then one small translation call, kept only if every number survives, cached by text.
+* The answer cache key keeps Devanagari, so two different Hindi questions never share an entry.

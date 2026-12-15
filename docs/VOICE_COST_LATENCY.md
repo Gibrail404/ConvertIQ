@@ -35,3 +35,11 @@ Each model line is accepted only if: every number is one of the stored facts, no
 ## Not measured yet
 
 Real Gemini latency and token counts for polish and neural voice need a live key. The text-to-speech model name is a setting (`CONVERTIQ_TTS_MODEL`) because model names change. Screenshot capture needs the optional browser service (`Dockerfile.capture`, `CONVERTIQ_CAPTURE=1`) and has not been run against a real store from this machine.
+
+## Update: dynamic briefing, language and voice
+
+* The tour is no longer fixed sentences when the owner has a Gemini key. The page asks for the tour with `polish=true`; the server builds the template tour at once (0 tokens, playable), then runs ONE narrator call in the background. The narrator receives every agent's report (catalog reader, conversion auditor, search auditor, monitor, tracker) and writes one line per step. Output cap 700 tokens, about 1,000 tokens in and 200 to 400 out for a typical tour.
+* The result is stored per scan and per language, so the same scan in the same language never calls the model again. Switching to Hindi is one more call, then cached.
+* Each line is checked in code: numbers must be in the step or in an agent report, no promise about sales or revenue (English and Hindi patterns), no links, length cap. A rejected line keeps its template text.
+* Voice: Gemini speech with a female voice (Aoede by default), one call per sentence, cached by (voice, language, text). The player fetches the next sentence while the current one plays, so the gap between steps is near zero after the first.
+* Ask in Hindi: the answer is built in English from data (0 tokens for common questions), then translated by one small call (about 150 tokens), kept only if every number survives, and cached by text. Without a key the English answer stays.

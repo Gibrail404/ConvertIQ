@@ -19,9 +19,11 @@ from typing import Any, Callable
 from . import referee
 
 LLM = Callable[[list[dict[str, Any]], Any, str], dict[str, Any]]
-SCRIPT_VERSION = 1
-MAX_STEPS = 5
-MAX_LINE = 220
+SCRIPT_VERSION = 2
+MAX_STEPS = 6
+MAX_LINE = 320
+LANGS = {"en": "English", "hi": "Hindi"}
+OUTCOME_HI = re.compile(r"(बिक्री|कमाई|रेवेन्यू|ट्रैफ़िक|ऑर्डर)[^।]{0,30}(बढ़ेगी|बढ़ेगा|बढ़ेंगे|बढ़ जाएगी|दोगुनी|बेहतर होगी)")
 OUTCOME = re.compile(r"\b(will|would|should|can|could|expected to|likely to)\b[^.]{0,40}\b(increase|improve|boost|lift|grow|raise|drive|double)\b[^.]{0,40}\b(sales|revenue|conversion|conversions|traffic|orders)\b", re.I)
 
 # key -> (page kind, element role to point at, sentence with {affected} {of_total} {pct}, why it matters)
@@ -47,6 +49,33 @@ STEP_TEMPLATES: dict[str, tuple[str, str, str, str]] = {
     "collection_nav": ("collection", "filters", "{affected} large collections have no filters or sorting.", "Without filters shoppers scroll or leave."),
     "collection_mix": ("collection", "collection", "{affected} collections are lopsided in brand or price.", "Uneven collections hide good products."),
 }
+HI: dict[str, str] = {
+    "prices": "{of_total} में से {affected} प्रोडक्ट्स पर कीमत नहीं है, इसलिए ग्राहक उन्हें खरीद नहीं सकते।",
+    "descriptions": "{of_total} में से {affected} प्रोडक्ट्स का विवरण बहुत छोटा या खाली है। ग्राहक को जानकारी कम मिलती है।",
+    "images": "{of_total} में से {affected} प्रोडक्ट्स में तीन से कम फ़ोटो हैं।",
+    "titles": "{of_total} में से {affected} प्रोडक्ट्स के नाम बहुत छोटे, बहुत लंबे या दोहराए हुए हैं।",
+    "brand_type": "{of_total} में से {affected} प्रोडक्ट्स में ब्रांड या टाइप नहीं भरा है।",
+    "stock": "{of_total} में से {affected} प्रोडक्ट्स स्टॉक में नहीं हैं। विज़िटर को दुकान खाली लगती है।",
+    "page_errors": "{affected} पेज खुलते नहीं हैं, या ऐसे पेज से जुड़े हैं जो मौजूद ही नहीं।",
+    "titles_meta": "{affected} पेजों का टाइटल या विवरण गायब, दोहराया हुआ या गलत लंबाई का है।",
+    "headings": "{affected} पेजों पर मुख्य हेडिंग नहीं है, या एक से ज़्यादा है।",
+    "canonicals": "{affected} पेजों पर canonical लिंक गायब या गलत है।",
+    "indexing": "सर्च इंजन शायद {affected} ज़रूरी पेज ढूँढ नहीं पा रहा।",
+    "structured_data": "{of_total} में से {affected} प्रोडक्ट पेजों पर प्रोडक्ट मार्कअप नहीं है।",
+    "conv_trust": "{of_total} में से {affected} प्रोडक्ट पेजों पर रिव्यू, शिपिंग या रिटर्न की जानकारी नहीं दिखती।",
+    "conv_content": "{of_total} में से {affected} प्रोडक्ट पेजों पर फ़ोटो, कीमत या स्टॉक की जानकारी साफ़ नहीं है।",
+    "conv_cta": "{of_total} में से {affected} प्रोडक्ट पेजों पर ऐड टू कार्ट बटन ढूँढना मुश्किल है।",
+    "conv_site": "पूरी साइट की बुनियादी चीज़ें {affected} जगह फ़ेल हैं, जैसे सिक्योरिटी या फ़ोन पर लेआउट।",
+    "conv_policy": "शिपिंग और रिटर्न के पेज गायब हैं।",
+    "collections": "{affected} कलेक्शन खाली, पतले या ज़्यादातर स्टॉक से बाहर हैं।",
+    "collection_nav": "{affected} बड़े कलेक्शन में फ़िल्टर या सॉर्ट नहीं है।",
+    "collection_mix": "{affected} कलेक्शन ब्रांड या कीमत में एकतरफ़ा हैं।",
+}
+HI_FALLBACK = "{of_total} में से {affected} आइटम प्रभावित हैं।"
+# which specialist produced the finding (shown to the owner and given to the narrator, so the briefing reads as a team report)
+AGENT_OF = {**{k: "Catalog reader" for k in ("prices", "descriptions", "images", "titles", "brand_type", "stock", "collections", "collection_nav", "collection_mix")},
+            **{k: "Search auditor" for k in ("page_errors", "titles_meta", "headings", "canonicals", "indexing", "structured_data")},
+            **{k: "Conversion auditor" for k in ("conv_trust", "conv_content", "conv_cta", "conv_site", "conv_policy")}}
 FALLBACK = ("site", "page", "{affected} of {of_total} items are affected.", "Open the priority for details.")
 
 
@@ -73,74 +102,102 @@ def _page_for(op: dict[str, Any], kind: str, store_url: str) -> str:
     return store_url
 
 
-def opening_line(score: float | None, products: int, issues: int, tracked: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
+def opening_line(score: float | None, products: int, issues: int, tracked: dict[str, Any] | None, lang: str = "en") -> tuple[str, dict[str, Any]]:
     facts: dict[str, Any] = {"products": products, "issues": issues, "scale": 100}
     parts = []
+    hi = lang == "hi"
     if score is not None:
         facts["score"] = round(score)
-        parts.append(f"Your conversion score is {round(score)} out of 100.")
-    parts.append(f"I read {products} products and found {issues} things worth fixing." if issues else f"I read {products} products and found nothing urgent.")
+        parts.append(f"आपका कन्वर्ज़न स्कोर 100 में से {round(score)} है।" if hi else f"Your conversion score is {round(score)} out of 100.")
+    if hi:
+        parts.append(f"मैंने {products} प्रोडक्ट्स पढ़े और {issues} चीज़ें ठीक करने लायक मिलीं।" if issues else f"मैंने {products} प्रोडक्ट्स पढ़े और कुछ ज़रूरी नहीं मिला।")
+    else:
+        parts.append(f"I read {products} products and found {issues} things worth fixing." if issues else f"I read {products} products and found nothing urgent.")
     if tracked:
         facts.update({k: v for k, v in tracked.items() if isinstance(v, (int, float))})
         parts.append(tracked["line"])
     else:
-        parts.append("These come from the scan, not from your sales numbers.")
+        parts.append("ये नतीजे स्कैन से हैं, आपकी बिक्री के आँकड़ों से नहीं।" if hi else "These come from the scan, not from your sales numbers.")
     return " ".join(parts), facts
 
 
-def build_script(store_url: str, score: float | None, products: int, ops: list[dict[str, Any]], tracked: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Opening step plus up to MAX_STEPS-1 open opportunities, best priority first. Pure: same inputs, same script."""
+def alert_step(n: int, store_url: str, alerts: dict[str, Any], lang: str) -> dict[str, Any]:
+    c, title = int(alerts["count"]), str(alerts["title"])
+    facts = {"alerts": c, **{f"a{i}": float(x) for i, x in enumerate(referee.NUM.findall(title))}}
+    if lang == "hi":
+        text = f"मॉनिटर की {c} बिना पढ़ी चेतावनियाँ हैं। ताज़ा चेतावनी: {title}"
+    else:
+        text = f"The monitor has {c} unread {'alert' if c == 1 else 'alerts'}. The latest: {title}"
+    return {"n": n, "key": "alerts", "agent": "Monitor", "page_kind": "site", "page_url": store_url, "role": "header", "say": text, "template": text, "why": "Changes since the last read are easy to miss.",
+            "facts": facts, "fix": None, "evidence": []}
+
+
+def build_script(store_url: str, score: float | None, products: int, ops: list[dict[str, Any]], tracked: dict[str, Any] | None = None, lang: str = "en", alerts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Opening step, up to MAX_STEPS-2 open opportunities (best priority first), then the monitor's latest alert if there is one. Pure: same inputs, same script."""
+    lang = lang if lang in LANGS else "en"
     steps: list[dict[str, Any]] = []
-    say, facts = opening_line(score, products, len(ops), tracked)
-    steps.append({"n": 0, "key": "opening", "page_kind": "site", "page_url": store_url, "role": "header", "say": say, "why": "", "facts": facts, "template": say, "fix": None, "evidence": []})
-    for op in sorted(ops, key=lambda o: -float(o.get("priority") or 0))[: MAX_STEPS - 1]:
+    say, facts = opening_line(score, products, len(ops), tracked, lang)
+    steps.append({"n": 0, "key": "opening", "agent": "Briefing lead", "page_kind": "site", "page_url": store_url, "role": "header", "say": say, "why": "", "facts": facts, "template": say, "fix": None, "evidence": []})
+    room = MAX_STEPS - 1 - (1 if alerts else 0)
+    for op in sorted(ops, key=lambda o: -float(o.get("priority") or 0))[:room]:
         kind, role, tpl, why = STEP_TEMPLATES.get(op["key"], FALLBACK)
+        if lang == "hi":
+            tpl = HI.get(op["key"], HI_FALLBACK)
         text = _line(tpl, op)
-        steps.append({"n": len(steps), "key": op["key"], "page_kind": kind, "page_url": _page_for(op, kind, store_url), "role": role, "say": text, "template": text, "why": why,
+        steps.append({"n": len(steps), "key": op["key"], "agent": AGENT_OF.get(op["key"], "Conversion auditor"), "page_kind": kind, "page_url": _page_for(op, kind, store_url), "role": role, "say": text, "template": text, "why": why,
                       "facts": numbers_for(op), "fix": {"opportunity_id": op.get("id"), "title": op["title"], "effort": op.get("effort"), "severity": op.get("severity")},
                       "evidence": [str(r) for r in ((op.get("evidence") or {}).get("rules") or {})][:4]})
+    if alerts:
+        steps.append(alert_step(len(steps), store_url, alerts, lang))
     return steps
 
 
 def content_hash(steps: list[dict[str, Any]]) -> str:
     """Everything that would change a spoken word or a pointed-at page, and the script version. Not timestamps, not ids."""
-    core = [{"k": s["key"], "t": s["template"], "u": s["page_url"], "r": s["role"]} for s in steps]
+    core = [{"k": s["key"], "t": s["template"], "u": s["page_url"], "r": s["role"]} for s in steps]  # the template text carries the language
     return hashlib.sha256(json.dumps([SCRIPT_VERSION, core], sort_keys=True).encode()).hexdigest()
 
 
-# ---------- optional wording pass: one call, checked line by line ----------
-POLISH_SYSTEM = ("You rewrite short spoken lines for a store walkthrough so they sound natural. Reply with JSON only: {\"lines\": [str, ...]} with exactly one line per input, in order. "
-                 "Keep every number exactly as given and add none. Under 30 words per line. Plain words. Do not promise sales, revenue, traffic or conversion gains. Do not add facts.")
-MAX_OUTPUT_TOKENS = 320
+# ---------- the narrator: one call for the whole briefing, given every specialist's report, checked line by line ----------
+POLISH_SYSTEM = ("You are the voice of a store-analysis team. Specialist agents (catalog reader, search auditor, conversion auditor, monitor, tracker) have filed reports. "
+                 "You give the store owner a spoken briefing, one line per step. Reply with JSON only: {\"lines\": [str, ...]} with exactly one line per step, in order. "
+                 "Sound like a sharp colleague talking, not a template: vary sentence shape, connect findings across reports where the reports support it, name the agent who found it. "
+                 "Step 0 opens the briefing and ties the reports together. Under 40 words per line, no lists, no markdown, no emoji. "
+                 "Use only numbers that appear in the reports or steps and add none. Do not promise sales, revenue, traffic or conversion gains. Do not add facts. "
+                 "Write the lines in the language requested; for Hindi use Devanagari script with natural spoken Hindi, keeping product and tech words like canonical or checkout as they are.")
+MAX_OUTPUT_TOKENS = 700
 
 
-def estimate_tokens(steps: list[dict[str, Any]]) -> dict[str, int]:
-    """What the wording pass would cost, before spending anything: characters over four, plus the output cap."""
-    prompt = len(POLISH_SYSTEM) + sum(len(s["template"]) + 12 for s in steps)
-    return {"calls": 1, "prompt_tokens": prompt // 4, "output_tokens": min(MAX_OUTPUT_TOKENS, sum(len(s["template"]) for s in steps) // 4 + 20)}
+def estimate_tokens(steps: list[dict[str, Any]], reports: list[dict[str, Any]] | None = None) -> dict[str, int]:
+    """What the narrator would cost, before spending anything: characters over four, plus the output cap."""
+    prompt = len(POLISH_SYSTEM) + sum(len(s["template"]) + 24 for s in steps) + sum(len(r.get("headline", "")) + 16 for r in (reports or []))
+    return {"calls": 1, "prompt_tokens": prompt // 4, "output_tokens": min(MAX_OUTPUT_TOKENS, sum(len(s["template"]) for s in steps) // 3 + 40)}
 
 
-def check_line(new: str, step: dict[str, Any]) -> list[str]:
+def check_line(new: str, step: dict[str, Any], extra: dict[str, Any] | None = None) -> list[str]:
     problems = []
     if not new or len(new) > MAX_LINE:
         problems.append("empty or too long")
-    ok, bad = referee.guard(new, step["facts"])
+    ok, bad = referee.guard(new, {**step["facts"], **(extra or {})})
     if not ok:
         problems.append(f"numbers not ours: {bad[:3]}")
-    if OUTCOME.search(new):
+    if OUTCOME.search(new) or OUTCOME_HI.search(new):
         problems.append("promises an outcome")
     if "http" in new.lower():
         problems.append("contains a link")
     return problems
 
 
-def polish(steps: list[dict[str, Any]], llm: LLM | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def polish(steps: list[dict[str, Any]], llm: LLM | None, reports: list[dict[str, Any]] | None = None, lang: str = "en") -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Returns (steps, ai info). One model call for all steps. Each line is accepted or reverts to its template; a failed call changes nothing."""
     if llm is None or not steps:
         return steps, {"calls": 0, "accepted": 0, "rejected": 0}
-    brief = [{"i": s["n"], "line": s["template"]} for s in steps]
+    reports = reports or []
+    extra = {f"r{i}_{k}": v for i, r in enumerate(reports) for k, v in (r.get("facts") or {}).items() if isinstance(v, (int, float))}
+    brief = {"language": LANGS.get(lang, "English"), "reports": [{"agent": r["agent"], "report": r["headline"]} for r in reports],
+             "steps": [{"i": s["n"], "agent": s.get("agent", ""), "draft": s["template"]} for s in steps]}
     try:
-        reply = llm([{"role": "user", "parts": [{"text": json.dumps(brief)}]}], None, POLISH_SYSTEM)
+        reply = llm([{"role": "user", "parts": [{"text": json.dumps(brief, ensure_ascii=False)}]}], None, POLISH_SYSTEM)
         text = (reply.get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "") or ""
         m = re.search(r"\{.*\}", text, re.S)
         lines = json.loads(m.group(0)).get("lines") if m else None
@@ -152,7 +209,7 @@ def polish(steps: list[dict[str, Any]], llm: LLM | None) -> tuple[list[dict[str,
     out, acc = [], 0
     for s, new in zip(steps, lines):
         new = str(new).strip()
-        if not check_line(new, s):
+        if not check_line(new, s, extra):
             out.append({**s, "say": new}); acc += 1
         else:
             out.append(s)
@@ -163,12 +220,15 @@ def polish(steps: list[dict[str, Any]], llm: LLM | None) -> tuple[list[dict[str,
 MIN_VISITORS = 200
 
 
-def tracked_line(cur: dict[str, int], prev: dict[str, int], days: int) -> dict[str, Any] | None:
+def tracked_line(cur: dict[str, int], prev: dict[str, int], days: int, lang: str = "en") -> dict[str, Any] | None:
     """cur/prev: {'visitors': n, 'carts': n}. Speaks only about a rate that has enough visitors in both windows."""
     if cur.get("visitors", 0) < MIN_VISITORS or prev.get("visitors", 0) < MIN_VISITORS:
         return None
     rc, rp = 100 * cur["carts"] / cur["visitors"], 100 * prev["carts"] / prev["visitors"]
     rc, rp = round(rc, 1), round(rp, 1)
+    if lang == "hi":
+        t = f"पिछले {days} दिनों में ऐड टू कार्ट रेट {rp} से {rc} प्रतिशत हुआ, आपकी ट्रैकिंग के अनुसार।" if rc != rp else f"पिछले {days} दिनों में ऐड टू कार्ट रेट {rc} प्रतिशत पर टिका रहा।"
+        return {"line": t, "rate_now": rc, "rate_before": rp, "days": days}
     if rc == rp:
         return {"line": f"Add to cart rate held at {rc} percent over the last {days} days.", "rate_now": rc, "rate_before": rp, "days": days}
     word = "fell" if rc < rp else "rose"
@@ -176,8 +236,17 @@ def tracked_line(cur: dict[str, int], prev: dict[str, int], days: int) -> dict[s
 
 
 # ---------- audio helpers ----------
-def tts_key(voice: str, text: str) -> str:
-    return hashlib.sha256(f"{voice}\n{text}".encode()).hexdigest()
+VOICES = {"Aoede": "Breezy and warm", "Kore": "Clear and steady", "Leda": "Young and bright", "Zephyr": "Soft and calm"}       # Gemini's female voices
+DEFAULT_VOICE = "Aoede"
+
+
+def tts_key(voice: str, text: str, lang: str = "en") -> str:
+    return hashlib.sha256(f"{voice}\n{lang}\n{text}".encode()).hexdigest()
+
+
+def tts_text(text: str, lang: str) -> str:
+    """Gemini speech follows a plain style instruction in front of the text, which it does not read out."""
+    return f"Say this in a warm, natural, friendly {LANGS.get(lang, 'English')} voice, like a colleague talking, not reading: {text}"
 
 
 def pcm_to_wav(pcm: bytes, rate: int = 24000, channels: int = 1, bits: int = 16) -> bytes:

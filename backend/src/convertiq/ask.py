@@ -37,7 +37,8 @@ OPP_FOR = {"out_of_stock": "stock", "no_price": "prices", "thin_description": "d
 
 
 def norm(q: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", q.lower())).strip()
+    """Lower case, punctuation gone, Devanagari kept (a Hindi question must not collapse to an empty key)."""
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s\u0900-\u097f]", " ", q.lower())).strip()
 
 
 def cache_key(run_id: str, q: str) -> str:
@@ -100,13 +101,32 @@ def store_facts(s, run_id: str) -> dict[str, Any]:
             "collections": s.scalar(select(func.count()).select_from(StoreCollection).where(StoreCollection.run_id == run_id)) or 0}
 
 
+def open_opps(s, store_id: str) -> list[Opportunity]:
+    return list(s.scalars(select(Opportunity).where(Opportunity.store_id == store_id, Opportunity.status == "open")))
+
+
 def opportunities(s, store_id: str, limit: int = 5) -> list[dict[str, Any]]:
     rows = s.scalars(select(Opportunity).where(Opportunity.store_id == store_id, Opportunity.status == "open").order_by(Opportunity.priority.desc()).limit(max(1, min(limit, 8)))).all()
     return [{"id": o.id, "key": o.key, "title": o.title, "severity": o.severity, "affected": o.affected, "of_total": o.of_total, "effort": o.effort, "action": o.action} for o in rows]
 
 
 # ---------- router ----------
+HI_INTENTS: list[tuple[str, re.Pattern[str]]] = [          # Hindi in Devanagari; no \\b because combining marks are not word characters in Python
+    ("fix_followup", re.compile(r"(कैसे ठीक|ठीक कैसे|इसका हल|समाधान|क्या करूँ|क्या करूं)")),
+    ("out_of_stock", re.compile(r"(स्टॉक में नहीं|स्टॉक नहीं|स्टॉक खत्म|स्टॉक ख़त्म|आउट ऑफ स्टॉक|बिक गए|बिक चुके|खत्म हो गए)")),
+    ("no_price", re.compile(r"(कीमत नहीं|बिना कीमत|प्राइस नहीं|दाम नहीं|कीमत नहीं लिखी)")),
+    ("thin_description", re.compile(r"(विवरण (छोटा|खाली|कम)|डिस्क्रिप्शन (छोटा|कम|खाली))")),
+    ("few_images", re.compile(r"(फ़ोटो (कम|नहीं)|फोटो (कम|नहीं)|तस्वीर(ें)? (कम|नहीं))")),
+    ("cheapest", re.compile(r"(सबसे सस्ता|सबसे कम कीमत)")), ("priciest", re.compile(r"(सबसे महंगा|सबसे महँगा)")),
+    ("count", re.compile(r"(कितने प्रोडक्ट|प्रोडक्ट्स की संख्या|कुल प्रोडक्ट)")),
+    ("report", re.compile(r"(रिपोर्ट|सारांश|पूरा हाल|स्टोर कैसा|हालचाल|सब बताओ|सब कुछ बताओ)")),
+    ("priorities", re.compile(r"(पहले क्या ठीक|क्या ठीक करूँ|क्या ठीक करूं|सबसे बड़ी समस्या|कहाँ से शुरू|कहां से शुरू|क्या करना चाहिए)")),
+    ("score", re.compile(r"(स्कोर|रेटिंग)")), ("alerts", re.compile(r"(अलर्ट|चेतावनी|नया क्या)")),
+    ("traffic", re.compile(r"(बिक्री|विज़िटर|ट्रैफ़िक|ट्रैफिक|कन्वर्ज़न रेट)")),
+    ("help", re.compile(r"^(नमस्ते|हेलो|हाय|मदद)")),
+]
 INTENTS: list[tuple[str, re.Pattern[str]]] = [
+    ("report", re.compile(r"\b(report|briefing|brief me|summary|summarise|summarize|overview|status|catch me up|tell me everything|everything about my store)\b")),
     ("fix_followup", re.compile(r"\b(how (do|can|should) i fix|how to fix|fix (it|them|this|these)|solution|what (do|should) i do (about|with)|what can i do)\b")),
     ("out_of_stock", re.compile(r"\b(out of stock|sold out|oos|stock ?out|stockout|unavailable|not available|no stock|inventory)\b")),
     ("no_price", re.compile(r"\b(no price|without (a )?price|missing price|price missing|unpriced|zero price)\b")),
@@ -135,10 +155,10 @@ def route(q: str, ctx: dict[str, Any] | None = None) -> tuple[str, dict[str, Any
     m = re.search(r"\b(?:top|first|show|list|give me)\s+(\d{1,2})\b", n)
     if m:
         limit = max(1, min(int(m.group(1)), MAX_ROWS))
-    for intent, rx in INTENTS:
+    for intent, rx in [*HI_INTENTS, *INTENTS]:
         if rx.search(n):
             if intent == "fix_followup":
-                for other, rx2 in INTENTS:
+                for other, rx2 in [*HI_INTENTS, *INTENTS]:
                     if other in ISSUES and rx2.search(n):
                         return "fix_followup", {"about": other}
                 prior = (ctx or {}).get("intent")
@@ -249,6 +269,14 @@ def answer_rules(s, store: Any, run_id: str, intent: str, params: dict[str, Any]
         txt = f"{p['title']}: {_money(p)}, {stock}, {p['images']} {_plural(p['images'], 'photo', 'photos')}, {p['description_words']} words of description." + (f" Needs work: {', '.join(flags)}." if flags else " Nothing obvious to fix.")
         return {"answer": txt, "say": txt, "cards": [{"type": "products", "items": r["products"]}], "actions": [], "facts": {"price": p["price"], "images": p["images"], "words": p["description_words"]},
                 "tools": [{"name": "query_products", "args": {"search": params["search"]}}], "intent": intent}
+    if intent == "report":
+        reports = params.get("reports") or []
+        if not reports:
+            return None
+        say = " ".join(f"{r['agent']}: {r['headline']}" for r in reports[:3])
+        txt = "\n".join(f"{r['agent']}: {r['headline']}" for r in reports)
+        return {"answer": txt, "say": say, "cards": [], "actions": [{"label": "Open Priorities", "href": f"{base}/opportunities"}, {"label": "Walk me through it", "href": f"{base}/tour"}],
+                "facts": {}, "tools": [{"name": "agent_reports", "args": {"agents": [r["agent"] for r in reports]}}], "intent": intent}
     if intent == "help":
         txt = "Ask me about your store. For example: which products are sold out, what should I fix first, what is my cheapest product, or how do I fix thin descriptions."
         return {"answer": txt, "say": txt, "cards": [], "actions": [], "facts": {}, "tools": [], "intent": intent}
@@ -320,3 +348,24 @@ def ask_model(s, store_id: str, run_id: str, q: str, llm: LLM, base: str) -> dic
 
 FALLBACK = ("I could not answer that from your stored data with confidence. I can tell you about sold out products, missing prices, thin descriptions, photos, brands, collections, "
             "what to fix first, your score and alerts.")
+
+
+# ---------- language: the answer is built in English from data, then spoken in the owner's language ----------
+LOCAL_SYSTEM = ("Translate the owner-facing answer into natural spoken Hindi in Devanagari, as a friendly colleague would say it. Reply with JSON only: {\"answer\": str, \"say\": str}. "
+                "Keep every number, product name and brand name exactly as given, add no facts and no promises. Keep words like canonical, checkout and SEO as they are.")
+
+
+def localize(llm: LLM, answer: str, say: str, lang: str = "hi") -> tuple[dict[str, str] | None, dict[str, Any]]:
+    """One small call. The translation is used only if it keeps every number of the original; otherwise None and the English stays."""
+    try:
+        reply = llm([{"role": "user", "parts": [{"text": json.dumps({"answer": answer, "say": say}, ensure_ascii=False)}]}], None, LOCAL_SYSTEM)
+        text = (reply.get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "") or ""
+        m = re.search(r"\{.*\}", text, re.S)
+        j = json.loads(m.group(0)) if m else {}
+        a, sy = str(j.get("answer", "")).strip(), str(j.get("say", "")).strip()
+        facts = {f"n{i}": float(x) for i, x in enumerate(_nums(answer) + _nums(say))}
+        if a and sy and referee.guard(a, facts)[0] and referee.guard(sy, facts)[0] and len(a) < 1500:
+            return {"answer": a, "say": sy}, reply.get("usageMetadata") or {}
+    except Exception:
+        pass
+    return None, {}
