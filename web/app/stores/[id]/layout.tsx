@@ -7,6 +7,7 @@ import { call, useApi, type AlertList, type CrawlRunT, type Store } from "@/lib/
 import { PlatformBadge } from "@/components/ui";
 import { STORE_TABS } from "@/lib/nav";
 import { ScanStage } from "@/components/scan-stage";
+import { AskDock } from "@/components/ask";
 
 const ScanCtx = createContext<{ scan: () => Promise<void>; scanning: boolean }>({ scan: async () => undefined, scanning: false });
 /** Starts one scan: the conversion audit and the full catalog read together. */
@@ -29,6 +30,8 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
       store.reload(); crawl.reload();
     } finally { setStarting(false); }
   }
+  const [askOpen, setAskOpen] = useState(false);
+  useEffect(() => { const k = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; if (e.key === "/" && !e.metaKey && !e.ctrlKey && t && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) { e.preventDefault(); setAskOpen(true); } }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, []);
   const was = useRef(false);
   const [finished, setFinished] = useState(false);
   useEffect(() => {
@@ -52,6 +55,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
           </div>
           {score != null && <span className={`scorepill ${tone}`} title="Latest conversion score out of 100"><i />{Math.round(score)}<small className="muted">/100</small></span>}
           {scanning && <span className="scanning" role="status"><span className="spinner" aria-hidden="true" />Scanning</span>}
+          <button type="button" className="btn ask-btn" onClick={() => setAskOpen(true)} title="Press / to ask"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>Ask</button>
           {score != null && !scanning && <Link href={`/stores/${id}/tour`} className="btn tour-btn">Walk me through it</Link>}
           <button type="button" className="btn primary" onClick={scan} disabled={scanning}>{scanning ? "Scanning…" : "Scan store"}</button>
         </div>
@@ -66,6 +70,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
       {scanning && st && <ScanStage token={session.token} id={id} host={st.host} run={crawl.data?.run ?? null} auditing={st.audit?.status === "running"} />}
       {finished && !scanning && <p className="callout scan-done" role="status">Scan complete. {crawl.data?.run?.stats.products_read ?? 0} products read{score != null ? `, conversion score ${Math.round(score)}` : ""}. Start with <Link href={`/stores/${id}/opportunities`}>Priorities</Link>.</p>}
       <div className="in-store">{children}</div>
+      <AskDock token={session.token} storeId={id} open={askOpen} onClose={() => setAskOpen(false)} />
     </ScanCtx.Provider>
   );
 }

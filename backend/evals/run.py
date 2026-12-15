@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import agent_eval, audit_eval, crawl_eval, rules_eval, similarity_eval, diagnose_eval, fixes_eval, monitor_eval, walkthrough_eval
+from . import agent_eval, audit_eval, crawl_eval, rules_eval, similarity_eval, diagnose_eval, fixes_eval, monitor_eval, walkthrough_eval, ask_eval
 
 OUT = Path(__file__).parent / "results"
 
@@ -59,6 +59,12 @@ def wk_report(w: dict) -> str:
         f"- Hostile wording (invented number, promised sales, added link, wrong line count): **{w['attacks_held']} of {w['attacks']} rejected**, template text kept.", ""]) + "\n"
 
 
+def ak_report(a: dict) -> str:
+    return "\n".join(["## 10. Ask (voice agent): router coverage and speed", "",
+        f"{a['cases']} everyday phrasings: {a['routed_cases']} that the router should place and {a['open_cases']} open questions that must go to the model.", "",
+        f"- Placed correctly: **{a['correct']} of {a['cases']}**. Router time p95: **{a['route_ms_p95']} ms**, 0 model tokens.", ""] + [f"- Missed: {w}" for w in a["wrong"]]) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--min-accuracy", type=float, default=0.99)
@@ -66,12 +72,14 @@ def main() -> int:
     args = ap.parse_args()
     a, g, k, rl, sm, dg, fx, mo = audit_eval.run(), agent_eval.run(), crawl_eval.run(), rules_eval.run(), similarity_eval.run(), diagnose_eval.run(), fixes_eval.run(), monitor_eval.run()
     wk = walkthrough_eval.run()
+    ak = ask_eval.run()
     OUT.mkdir(exist_ok=True)
-    (OUT / "latest.json").write_text(json.dumps({"audit": a, "agent": g, "crawl": k, "rules": rl, "similarity": sm, "diagnose": dg, "fixes": fx, "monitor": mo, "walkthrough": wk}, indent=1))
-    (OUT / "latest.md").write_text(report(a, g, k, rl, sm, dg, fx, mo) + wk_report(wk))
-    print(report(a, g, k, rl, sm, dg, fx, mo) + wk_report(wk))
+    (OUT / "latest.json").write_text(json.dumps({"audit": a, "agent": g, "crawl": k, "rules": rl, "similarity": sm, "diagnose": dg, "fixes": fx, "monitor": mo, "walkthrough": wk, "ask": ak}, indent=1))
+    (OUT / "latest.md").write_text(report(a, g, k, rl, sm, dg, fx, mo) + wk_report(wk) + ak_report(ak))
+    print(report(a, g, k, rl, sm, dg, fx, mo) + wk_report(wk) + ak_report(ak))
     bad = a["exact_status_accuracy"] < args.min_accuracy or g["pass_rate"] < args.min_guardrails or rl["precision"] < 0.99 or rl["recall"] < 0.99 or not rl["scores_reproducible"] or sm["at_default"]["near"]["precision"] < 0.95 or sm["at_default"]["exact"]["recall"] < 0.99 or sm["speed"]["search_p95_ms"] > 200 or dg["pass_rate"] < 1.0 or fx["pass_rate"] < 1.0 or mo["pass_rate"] < 1.0 or any(r["product_recall"] < 0.99 or r["membership_recall"] < 0.99 or r["membership_precision"] < 0.99 for r in k.values())
     bad = bad or wk["unmatched_numbers"] or wk["outcome_promises"] or wk["lines_over_limit"] or wk["attacks_held"] != wk["attacks"] or wk["output_tokens_max"] > wk["output_token_cap"]
+    bad = bad or ak["correct"] != ak["cases"]
     print("RESULT:", "FAIL (below threshold)" if bad else "PASS")
     return 1 if bad else 0
 

@@ -490,3 +490,25 @@ class PageCapture(Base):
     image: Mapped[bytes] = mapped_column(LargeBinary)
     elements: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)             # role -> {x, y, w, h} as 0..1 fractions of the page image
     created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
+class AskAnswer(Base):
+    """One answered question, kept so the voice can be synthesised for it and the owner can see what was asked."""
+    __tablename__ = "ask_answers"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(32), index=True)
+    question: Mapped[str] = mapped_column(String(400))
+    answer: Mapped[str] = mapped_column(Text)
+    say: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(10), default="rules")
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class AskCache(Base):
+    """A model answer kept for one scan run, so the same question costs no tokens again until the next scan."""
+    __tablename__ = "ask_cache"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)

@@ -21,18 +21,19 @@ CAPTURE_FRESH_HOURS = 24
 TTS_MAX_CHARS = 240
 
 
+def tracked_for(s, store_id: str, days: int = 14) -> dict[str, Any] | None:
+    t1 = now(); t0 = t1 - dt.timedelta(days=days); tp = t0 - dt.timedelta(days=days)
+
+    def n(typ: str, a: dt.datetime, b: dt.datetime) -> int:
+        return s.scalar(select(func.count(func.distinct(Event.visitor))).where(Event.store_id == store_id, Event.type == typ, Event.ts >= a, Event.ts < b)) or 0
+    return wt.tracked_line({"visitors": n("pageview", t0, t1), "carts": n("add_to_cart", t0, t1)}, {"visitors": n("pageview", tp, t0), "carts": n("add_to_cart", tp, t0)}, days)
+
+
 def register(app, ctx: SimpleNamespace) -> None:
     db, current_user, own_store, readable_run = ctx.db, ctx.current_user, ctx.own_store, ctx.readable_run
     cfg = get_settings()
 
-    def tracked(s, store_id: str, days: int = 14) -> dict[str, Any] | None:
-        t1 = now(); t0 = t1 - dt.timedelta(days=days); tp = t0 - dt.timedelta(days=days)
-
-        def n(typ: str, a: dt.datetime, b: dt.datetime) -> int:
-            return s.scalar(select(func.count(func.distinct(Event.visitor))).where(Event.store_id == store_id, Event.type == typ, Event.ts >= a, Event.ts < b)) or 0
-        cur = {"visitors": n("pageview", t0, t1), "carts": n("add_to_cart", t0, t1)}
-        prev = {"visitors": n("pageview", tp, t0), "carts": n("add_to_cart", tp, t0)}
-        return wt.tracked_line(cur, prev, days)
+    tracked = tracked_for
 
     def captures_for(s, store_id: str, steps: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
