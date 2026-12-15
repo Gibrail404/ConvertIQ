@@ -51,7 +51,7 @@ def test_fully_blocked_store_gets_a_clear_reason(store_url):
             run_audit(url)
     finally:
         stop()
-    assert "HTTP 403, access denied" in str(e.value) and "not a problem with your link" in str(e.value)
+    assert "HTTP 403, access denied" in str(e.value) and "not your link" in str(e.value)
 
 
 def test_slow_site_returns_a_partial_result(store_url):
