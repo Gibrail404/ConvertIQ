@@ -6,7 +6,7 @@ import { useSession } from "@/components/providers";
 import { SERVER, call, useApi, type AuditFull, type Experiment, type Rec, type Store } from "@/lib/api";
 import { PreviewModal } from "@/components/preview";
 import { AgentTrace } from "@/components/agent-trace";
-import { Chip, DECISION, EmptyViz, ErrorBox, ICONS, Kpi, Loading, PageHeader, PlatformBadge, ScoreRing } from "@/components/ui";
+import { AuditError, Chip, DECISION, EmptyViz, ErrorBox, ICONS, Kpi, Loading, PageHeader, PlatformBadge, ScoreRing } from "@/components/ui";
 
 const GUIDE: Record<string, string[]> = {
   shopify: ["In Shopify admin open Online Store, then Themes.", "Click the three dots next to your live theme, then Edit code.", "Open layout/theme.liquid and paste the snippet just before </head>. Save."],
@@ -44,7 +44,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
         action={<div className="row" style={{ marginTop: 0 }}><button type="button" className="btn" onClick={rerun} disabled={running}>{running ? "Auditing" : "Run audit again"}</button><button type="button" className="btn danger" onClick={remove}>Delete</button></div>} />
 
       <AgentTrace token={session.token} storeId={id} running={!!running} />
-      {a?.status === "failed" && <ErrorBox message={a.error ?? "The audit failed."} onRetry={rerun} />}
+      {a?.status === "failed" && <AuditError message={a.error ?? "The audit failed."} host={st.host} onRetry={rerun} />}
 
       {r && (
         <>

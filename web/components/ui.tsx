@@ -16,6 +16,24 @@ export function Loading({ what = "Loading", lines = 3 }: { what?: string; lines?
 export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return <div className="state error" role="alert"><p>{message}</p>{onRetry && <button type="button" className="btn" onClick={onRetry}>Try again</button>}</div>;
 }
+/** A failed audit. A store that blocks automated visitors gets a plain explanation and next steps instead of a bare error line. */
+export function AuditError({ message, host, onRetry }: { message: string; host: string; onRetry?: () => void }) {
+  const code = /HTTP (\d{3})/.exec(message)?.[1];
+  if (!code || !/bot protection|automated visitors/i.test(message)) return <ErrorBox message={message} onRetry={onRetry} />;
+  return (
+    <section className="state error blocked" role="alert">
+      <span className="chip chip-high">HTTP {code}, access denied</span>
+      <h2>{host.replace(/^www\./, "")} does not let ConvertIQ read it</h2>
+      <p>ConvertIQ reads public pages the way a visitor does. This store&apos;s bot protection refuses automated visitors, and its public product list and sitemap are closed too, so there is nothing to audit. This is the store&apos;s own setting, not a problem with your link.</p>
+      <h3>What you can do</h3>
+      <ul>
+        <li><b>Try another store.</b> Stores on Shopify, WooCommerce and similar platforms usually allow public reads.</li>
+        <li><b>If it is your own store,</b> allow the user agent <code>ConvertIQ-Auditor</code> in your firewall or bot protection, then run the audit again.</li>
+      </ul>
+      {onRetry && <button type="button" className="btn" onClick={onRetry}>Run the audit again</button>}
+    </section>
+  );
+}
 export function Card({ title, children, aside, hint }: { title?: string; children: ReactNode; aside?: ReactNode; hint?: string }) {
   return <section className="panel">{(title || aside) && <header className="panel-head"><div>{title && <h2>{title}</h2>}{hint && <p className="panel-hint">{hint}</p>}</div>{aside}</header>}{children}</section>;
 }

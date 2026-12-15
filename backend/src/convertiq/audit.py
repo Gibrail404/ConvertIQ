@@ -160,8 +160,8 @@ def run_audit(raw_url: str, max_pages: int = 8, progress: Any = None, budget: fl
             if len(urls) >= max_pages:
                 break
     if blocked and not urls:
-        raise FetchError(f"{base.netloc.removeprefix('www.')} blocks automated visitors (HTTP {home.status}) and its public catalog and sitemap could not be read either, so there is nothing to audit. "
-                         "This is the store's own bot protection, not a fault in the link. Stores on Shopify or WooCommerce usually still work; large retail sites with strict protection do not.")
+        raise FetchError(f"{base.netloc.removeprefix('www.')} refused our request (HTTP {home.status}, access denied). The store uses bot protection that blocks automated visitors, "
+                         "and its public product list and sitemap are blocked too, so there is nothing ConvertIQ can read. This is the store's own setting, not a problem with your link.")
     if blocked:
         notes.append(f"The home page answered HTTP {home.status} because the store blocks automated visitors, so it was skipped. Products and product pages were read from the public catalog and sitemap. Home page checks (mobile viewport, title and description, speed, page weight) were not run.")
     words_by_url = {p.url: p.description_words for p in products}
