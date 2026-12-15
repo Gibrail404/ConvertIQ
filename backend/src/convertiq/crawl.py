@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 import re
 import threading
 import time
@@ -20,7 +21,7 @@ from sqlalchemy import delete, select
 
 from . import catalog as cat
 from .config import get_settings
-from .db import CrawlRun, Store, StoreCollection, StoreEdge, StorePage, StoreProduct, now
+from .db import CrawlRun, PageSignal, Store, StoreCollection, StoreEdge, StorePage, StoreProduct, now
 from .platform import detect
 from .safefetch import UA, FetchError, Page, fetch
 
@@ -275,6 +276,44 @@ def read_collections(c: Crawler, products: list[cat.Product], source: str, page_
     return cols, sorted(edges), partial
 
 
+# ---------- stage 4: what pages say about themselves (for SEO rules) ----------
+MAX_SIGNAL_PRODUCTS, MAX_SIGNAL_COLLECTIONS, MAX_LINK_CHECKS = 30, 8, 25
+
+
+def _spread(items: list[str], n: int) -> list[str]:
+    """n items spread evenly across the list, so a sample is not just the first products."""
+    if len(items) <= n:
+        return items
+    step = len(items) / n
+    return [items[int(i * step)] for i in range(n)]
+
+
+def collect_signals(c: Crawler, pages: list[tuple[str, str]], product_urls: list[str], collection_urls: list[str]) -> list[dict[str, Any]]:
+    from .analysis import parse_signal
+    targets = [(c.origin + "/", "home")]
+    targets += [(u, "collection") for u in _spread(collection_urls, MAX_SIGNAL_COLLECTIONS)]
+    targets += [(u, "product") for u in _spread(product_urls, MAX_SIGNAL_PRODUCTS)]
+    targets += [(u, "policy") for u in [u for u, t in pages if t == "policy"][:3]]
+    out, seen = [], set()
+    for u, t in targets:
+        if u in seen:
+            continue
+        seen.add(u)
+        pg = c.get(u)
+        sig = parse_signal(u, t, pg, c.host)
+        out.append(sig)
+    cand: dict[str, str] = {}
+    for sig in out:
+        for l in sig["links"]:
+            if l not in seen and l not in cand:
+                cand[l] = sig["url"]
+    for l, src in list(cand.items())[:MAX_LINK_CHECKS]:
+        sig = parse_signal(l, "linked", c.get(l), c.host)
+        sig["found_on"], sig["links"] = src, []
+        out.append(sig)
+    return out
+
+
 # ---------- the job ----------
 def _replace(s, model, run_id: str, rows: list) -> None:
     s.execute(delete(model).where(model.run_id == run_id))
@@ -334,9 +373,26 @@ def run_crawl(payload: dict[str, Any], ctx) -> None:
                                                                       read_count=counts.get(x["handle"], 0), source=x["source"][:40]) for x in cols])
                 _replace(s, StoreEdge, run_id, [StoreEdge(store_id=store_id, run_id=run_id, rel="in_collection", src=h[:300], dst=u[:600]) for h, u in edges])
             stats.update(collections=len(cols), memberships=len(edges), membership_partial=partial)
+            _stage(ctx, run_id, "signals")
+            col_urls = [x["url"] for x in cols if x["url"]] or [u for u, t in pages if t == "collection"]
+            sigs = collect_signals(c, pages, [r.url for r in rows] or [u for u, t in pages if t == "product"], col_urls)
+            with ctx.sm() as s:
+                _replace(s, PageSignal, run_id, [PageSignal(store_id=store_id, run_id=run_id, url=x["url"][:600], type=x["type"], status=x["status"], title=x["title"], meta=x["meta"], h1=x["h1"], canonical=x["canonical"],
+                                                           noindex=x["noindex"], jsonld=x["jsonld"], jsonld_price=x["jsonld_price"], words=x["words"], links=x["links"][:60], found_on=x["found_on"][:600], content_hash=x["content_hash"]) for x in sigs])
+            stats["pages_fetched"] = len(sigs)
         except BudgetExceeded:
             budget_hit = True
         stats.update(requests=c.requests, skipped_by_robots=c.skipped_by_robots, budget_hit=budget_hit)
+        _stage(ctx, run_id, "analysis")
+        with ctx.sm() as s:
+            s.get(CrawlRun, run_id).stats = dict(stats)          # the rules read the crawl's own stats (sitemap found, robots skips)
+            s.commit()
+        try:
+            from .analysis import analyze_run
+            stats["analysis"] = analyze_run(ctx.sm, run_id)
+        except Exception:                                   # the crawl's data is still good if scoring fails; say so rather than failing the run
+            logging.getLogger("convertiq.crawl").exception("analysis failed for %s", run_id)
+            stats["analysis"] = {"error": "Scoring failed; the catalog data was saved."}
         status = "partial" if budget_hit or stats.get("membership_partial") or stats.get("catalog_source", "").endswith("(sample)") else "done"
         if not stats.get("products_read") and not any((stats.get("pages_discovered") or {}).values()):
             status = "blocked"

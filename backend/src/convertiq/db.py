@@ -259,3 +259,54 @@ class StoreEdge(Base):
     src: Mapped[str] = mapped_column(String(300))       # collection handle
     dst: Mapped[str] = mapped_column(String(600))       # product url
     __table_args__ = (UniqueConstraint("run_id", "rel", "src", "dst", name="uq_edge"), Index("ix_edge_store_run", "store_id", "run_id"))
+
+
+class PageSignal(Base):
+    """What one fetched page says about itself (title, meta, headings, canonical, structured data). Input to the SEO rules."""
+    __tablename__ = "page_signals"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"))
+    url: Mapped[str] = mapped_column(String(600))
+    type: Mapped[str] = mapped_column(String(12), default="other")      # home | product | collection | policy | linked
+    status: Mapped[int] = mapped_column(Integer, default=0)             # HTTP status, 0 = could not fetch
+    title: Mapped[str] = mapped_column(String(500), default="")
+    meta: Mapped[str] = mapped_column(String(800), default="")
+    h1: Mapped[int] = mapped_column(Integer, default=0)
+    canonical: Mapped[str] = mapped_column(String(600), default="")
+    noindex: Mapped[bool] = mapped_column(Boolean, default=False)
+    jsonld: Mapped[list[str]] = mapped_column(JSON, default=list)       # schema.org types found
+    jsonld_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    words: Mapped[int] = mapped_column(Integer, default=0)
+    links: Mapped[list[str]] = mapped_column(JSON, default=list)        # same-host links found on the page (capped)
+    found_on: Mapped[str] = mapped_column(String(600), default="")      # for type "linked": the page that linked to it
+    content_hash: Mapped[str] = mapped_column(String(40), default="")
+    __table_args__ = (UniqueConstraint("run_id", "url", name="uq_signal_run_url"), Index("ix_signal_store_run", "store_id", "run_id"))
+
+
+class Finding(Base):
+    """One piece of evidence: a rule fired on one thing. Scores are always recomputable from these rows."""
+    __tablename__ = "findings"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"))
+    module: Mapped[str] = mapped_column(String(12))                     # catalog | seo | conversion
+    rule_id: Mapped[str] = mapped_column(String(40))
+    rule_version: Mapped[int] = mapped_column(Integer, default=1)
+    entity_type: Mapped[str] = mapped_column(String(12))                # product | page | collection | site
+    entity_ref: Mapped[str] = mapped_column(String(600), default="")
+    severity: Mapped[str] = mapped_column(String(8), default="medium")
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    __table_args__ = (Index("ix_finding_store_run_module", "store_id", "run_id", "module"), Index("ix_finding_run_rule", "run_id", "rule_id"))
+
+
+class ScoreSnapshot(Base):
+    __tablename__ = "score_snapshots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"))
+    module: Mapped[str] = mapped_column(String(12))                     # catalog | seo | conversion | overall
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # totals and per-rule penalties, enough to recompute the score
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    __table_args__ = (UniqueConstraint("run_id", "module", name="uq_score_run_module"), Index("ix_score_store", "store_id", "created"))

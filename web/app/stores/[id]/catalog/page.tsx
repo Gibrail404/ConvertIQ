@@ -115,7 +115,7 @@ export default function CatalogPage({ params }: { params: Promise<{ id: string }
   const name = p?.store.name ?? "Store";
   return (
     <>
-      <PageHeader title={`${name} catalog`} lede={<>Everything public that ConvertIQ could read from this store. <Link href={`/stores/${id}`}>Back to the audit</Link></>}
+      <PageHeader title={`${name} catalog`} lede={<>Everything public that ConvertIQ could read from this store. <Link href={`/stores/${id}`}>Back to the audit</Link> · <Link href={`/stores/${id}/health`}>Health and SEO</Link></>}
         action={<button type="button" className="btn primary" onClick={start} disabled={busy || active}>{active ? "Reading the store" : run ? "Read the store again" : "Read the whole catalog"}</button>} />
       {run && <CrawlStatus run={run} />}
       {profile.error ? <ErrorBox message={profile.error} onRetry={profile.reload} /> : profile.loading && !p ? <Loading what="Loading" /> : !p?.catalog ? (

@@ -15,11 +15,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import agent as agent_mod, crawl as crawl_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
+from . import agent as agent_mod, crawl as crawl_mod, intel as intel_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
-from .db import Audit, CrawlRun, Event, StoreCollection, StoreEdge, StorePage, StoreProduct, Experiment, GeminiUsage, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
+from .db import Audit, CrawlRun, Finding, PageSignal, ScoreSnapshot, Event, StoreCollection, StoreEdge, StorePage, StoreProduct, Experiment, GeminiUsage, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
 from .safefetch import FetchError
 
 PUBLIC_PREFIXES = ("/v1/collect", "/v1/assign", "/v1/snippet.js")
@@ -372,7 +372,7 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
     @app.delete("/v1/stores/{store_id}")
     def delete_store(store_id: str, s=Depends(db), user: User = Depends(current_user)):
         st = own_store(store_id, user, s)
-        for model in (Event, Experiment, Recommendation, Audit):
+        for model in (Finding, ScoreSnapshot, PageSignal, StoreEdge, StoreCollection, StoreProduct, StorePage, CrawlRun, Event, Experiment, Recommendation, Audit):
             s.query(model).filter(model.store_id == st.id).delete()
         s.delete(st)
         s.commit()
@@ -526,6 +526,9 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
                 "coverage": {"products_read": len(rows), "products_declared": (run.stats or {}).get("products_declared"), "source": (run.stats or {}).get("catalog_source"),
                              "membership_partial": bool((run.stats or {}).get("membership_partial")), "stopped_at_time_budget": bool((run.stats or {}).get("budget_hit")),
                              "robots": (run.stats or {}).get("robots"), "pages_discovered": (run.stats or {}).get("pages_discovered")}}
+
+    from types import SimpleNamespace
+    intel_mod.register(app, SimpleNamespace(db=db, current_user=current_user, own_store=own_store, readable_run=readable_run, limiter=limiter, SessionLocal=SessionLocal, submit=submit))
 
     # ---------- connectors (read only) ----------
     def run_connector(st: Store) -> dict[str, Any]:

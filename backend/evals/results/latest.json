@@ -210,7 +210,7 @@
     "policy": 1,
     "product": 600
    },
-   "requests": 14
+   "requests": 53
   },
   "woocommerce-like (600 products, 7 categories)": {
    "status": "done",
@@ -227,7 +227,184 @@
    "pages": {
     "product": 50
    },
-   "requests": 10
+   "requests": 48
   }
+ },
+ "rules": {
+  "status": "done",
+  "rules_tested": 23,
+  "planted": 25,
+  "precision": 1.0,
+  "recall": 1.0,
+  "rows": [
+   {
+    "rule": "cat.duplicate_title",
+    "planted": 2,
+    "found": 2,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.few_images",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.missing_type",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.missing_vendor",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.no_description",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.no_image",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.no_price",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.price_outlier",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.short_title",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "cat.thin_description",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.broken_internal_link",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.canonical_mismatch",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.duplicate_title",
+    "planted": 2,
+    "found": 2,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.http_error",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.missing_canonical",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.missing_h1",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.missing_meta",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.missing_title",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.multiple_h1",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.no_structured_data",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.noindex_commercial",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.structured_price_mismatch",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   },
+   {
+    "rule": "seo.title_length",
+    "planted": 1,
+    "found": 1,
+    "missed": [],
+    "extra": []
+   }
+  ],
+  "scores": {
+   "catalog": 95.4,
+   "conversion": null,
+   "overall": 95.8,
+   "seo": 96.2
+  },
+  "scores_reproducible": true
  }
 }

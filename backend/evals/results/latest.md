@@ -61,8 +61,8 @@ Synthetic stores that behave like Shopify and WooCommerce public catalogs, with 
 
 | Store | Status | Products | Prices right | Stock right | Collections | Membership precision / recall | Requests |
 |---|---|---|---|---|---|---|---|
-| shopify-like (600 products, 7 collections) | done | 600 of 600 | 100.0% | 100.0% | 7 of 7 | 100.0% / 100.0% | 14 |
-| woocommerce-like (600 products, 7 categories) | done | 600 of 600 | 100.0% | 100.0% | 7 of 7 | 100.0% / 100.0% | 10 |
+| shopify-like (600 products, 7 collections) | done | 600 of 600 | 100.0% | 100.0% | 7 of 7 | 100.0% / 100.0% | 53 |
+| woocommerce-like (600 products, 7 categories) | done | 600 of 600 | 100.0% | 100.0% | 7 of 7 | 100.0% / 100.0% | 48 |
 
 Behaviour tests (in `tests/test_crawl_queue.py`, run by pytest): robots.txt disallow-all means zero requests beyond robots.txt; a blocked path is skipped while the rest is read; a robots.txt server error stops the crawl (RFC 9309); a spent time budget gives a partial run; running a stage twice creates no duplicates; a failing job retries with backoff then dies with its error kept; an abandoned job is taken over after its lease; the same job key is queued once.
 
