@@ -115,11 +115,11 @@ export default function CatalogPage({ params }: { params: Promise<{ id: string }
   const name = p?.store.name ?? "Store";
   return (
     <>
-      <PageHeader title={`${name} catalog`} lede={<>Everything public that ConvertIQ could read from this store. <Link href={`/stores/${id}`}>Back to the audit</Link> · <Link href={`/stores/${id}/health`}>Health and SEO</Link></>}
-        action={<button type="button" className="btn primary" onClick={start} disabled={busy || active}>{active ? "Reading the store" : run ? "Read the store again" : "Read the whole catalog"}</button>} />
+      <PageHeader title="Catalog" lede="Every public product and collection we could read, with what is missing from each."
+        action={<button type="button" className="btn primary" onClick={start} disabled={busy || active}>{active ? "Scanning…" : run ? "Rescan catalog" : "Scan catalog"}</button>} />
       {run && <CrawlStatus run={run} />}
       {profile.error ? <ErrorBox message={profile.error} onRetry={profile.reload} /> : profile.loading && !p ? <Loading what="Loading" /> : !p?.catalog ? (
-        !run && <EmptyViz icon={ICONS.store} title="Nothing read yet" text="ConvertIQ will read robots.txt first, then the sitemap, the full product list and the collections, waiting politely between requests. It only reads public pages." cta="Read the whole catalog" onClick={start} />
+        !run && <EmptyViz icon={ICONS.store} title="No catalog yet" text="Scan reads robots.txt, the sitemap, every product and each collection, pausing politely between requests. Public pages only." cta="Scan catalog" onClick={start} />
       ) : (
         <>
           <div className="tabs" role="tablist">{(["overview", "products", "collections"] as const).map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</div>

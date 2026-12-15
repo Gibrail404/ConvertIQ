@@ -87,9 +87,9 @@ export default function HealthPage({ params }: { params: Promise<{ id: string }>
   const [tab, setTab] = useState<"overview" | "seo" | "findings">("overview");
   return (
     <>
-      <PageHeader title="Store health" lede={<>Scores computed from findings, each with its evidence. <Link href={`/stores/${id}/catalog`}>Catalog</Link> · <Link href={`/stores/${id}/merch`}>Merchandising</Link> · <Link href={`/stores/${id}/opportunities`}>Opportunities</Link> · <Link href={`/stores/${id}`}>Audit</Link> · <Link href="/rules">Rules</Link></>} />
+      <PageHeader title="Health" lede="Scores for catalog, SEO, conversion and collections. Every score is built from findings you can open and check." />
       {ov.error ? <ErrorBox message={ov.error} onRetry={ov.reload} /> : ov.loading && !ov.data ? <Loading what="Loading" /> : !ov.data?.run_id ? (
-        <EmptyViz icon={ICONS.pulse} title="Nothing to score yet" text="Read the store's catalog first. ConvertIQ then checks the catalog and SEO and scores them." href={`/stores/${id}/catalog`} cta="Read the catalog" />
+        <EmptyViz icon={ICONS.pulse} title="Nothing to score yet" text="Scan the catalog first. We then check catalog quality and SEO and score both." href={`/stores/${id}/catalog`} cta="Go to catalog" />
       ) : (
         <>
           <div className="tabs" role="tablist">{(["overview", "seo", "findings"] as const).map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t === "seo" ? "SEO" : t[0].toUpperCase() + t.slice(1)}</button>)}</div>

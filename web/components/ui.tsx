@@ -1,5 +1,6 @@
 "use client";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useCountTo } from "@/components/motion";
 import Link from "next/link";
 
 export function Chip({ kind, children, title }: { kind: "good" | "warn" | "high" | "open" | "neutral" | "done"; children: ReactNode; title?: string }) {
@@ -32,7 +33,7 @@ export function AuditError({ message, host, onRetry }: { message: string; host: 
 export function Card({ title, children, aside, hint }: { title?: string; children: ReactNode; aside?: ReactNode; hint?: string }) {
   return <section className="panel">{(title || aside) && <header className="panel-head"><div>{title && <h2>{title}</h2>}{hint && <p className="panel-hint">{hint}</p>}</div>{aside}</header>}{children}</section>;
 }
-export function PageHeader({ title, lede, action }: { title: string; lede: ReactNode; action?: ReactNode }) {
+export function PageHeader({ title, lede, action }: { title: ReactNode; lede: ReactNode; action?: ReactNode }) {
   return <header className="page-head head-flex"><div><h1>{title}</h1><p className="lede">{lede}</p></div>{action}</header>;
 }
 export function Logo({ size = 36 }: { size?: number }) {
@@ -63,14 +64,22 @@ export function EmptyViz({ icon, title, text, href, cta, onClick }: { icon: stri
     </div>
   );
 }
+/** A number that counts up to its value when it appears. */
+export function Num({ value, digits = 0 }: { value: number; digits?: number }) {
+  const v = useCountTo(value, 700);
+  return <>{v.toLocaleString(undefined, { maximumFractionDigits: digits, minimumFractionDigits: digits })}</>;
+}
 export function ScoreRing({ score, size = 120 }: { score: number | null; size?: number }) {
-  const R = 46, C = 2 * Math.PI * R, v = score ?? 0;
-  const color = score === null ? "var(--muted)" : score >= 80 ? "#16a36a" : score >= 60 ? "#e0a02a" : "#e5663d";
+  const R = 46, C = 2 * Math.PI * R;
+  const [shown, setShown] = useState(0);
+  useEffect(() => { const t = setTimeout(() => setShown(score ?? 0), 60); return () => clearTimeout(t); }, [score]);   // starts empty, then fills
+  const color = score === null ? "var(--muted)" : score >= 80 ? "var(--good)" : score >= 60 ? "#f2c46d" : "#ff8a84";
+  const num = useCountTo(score ?? 0, 900);
   return (
-    <svg viewBox="0 0 120 120" width={size} height={size} role="img" aria-label={score === null ? "No score yet" : `Audit score ${score} out of 100`}>
-      <circle cx="60" cy="60" r={R} fill="none" stroke="var(--line)" strokeWidth="11" />
-      <circle cx="60" cy="60" r={R} fill="none" stroke={color} strokeWidth="11" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - v / 100)} transform="rotate(-90 60 60)" style={{ transition: "stroke-dashoffset .8s ease" }} />
-      <text x="60" y="66" textAnchor="middle" fontSize="28" fontWeight="700" fill="var(--text)">{score === null ? "–" : Math.round(score)}</text>
+    <svg viewBox="0 0 120 120" width={size} height={size} role="img" aria-label={score === null ? "No score yet" : `Score ${Math.round(score)} out of 100`}>
+      <circle cx="60" cy="60" r={R} fill="none" stroke="var(--line)" strokeWidth="10" />
+      <circle cx="60" cy="60" r={R} fill="none" stroke={color} strokeWidth="10" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - shown / 100)} transform="rotate(-90 60 60)" style={{ transition: "stroke-dashoffset 1.1s cubic-bezier(.2,.8,.2,1)", filter: `drop-shadow(0 0 6px ${color})` }} />
+      <text x="60" y="67" textAnchor="middle" fontSize="30" fontWeight="750" fill="var(--text)" style={{ fontVariantNumeric: "tabular-nums" }}>{score === null ? "–" : Math.round(num)}</text>
     </svg>
   );
 }

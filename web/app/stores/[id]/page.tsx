@@ -40,8 +40,8 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
   const sorted = r ? [...r.checks].sort((x, y) => (x.status === "pass" ? 1 : 0) - (y.status === "pass" ? 1 : 0) || y.weight - x.weight) : [];
   return (
     <>
-      <PageHeader title={st.name || st.host} lede={<><a href={st.url} target="_blank" rel="noreferrer">{st.host}</a> <PlatformBadge platform={st.platform} /></>}
-        action={<div className="row" style={{ marginTop: 0 }}><Link className="btn" href={`/stores/${id}/opportunities`}>Opportunities</Link><Link className="btn" href={`/stores/${id}/fixes`}>Fixes</Link><Link className="btn" href={`/stores/${id}/monitor`}>Monitoring</Link><Link className="btn" href={`/stores/${id}/health`}>Health</Link><Link className="btn" href={`/stores/${id}/merch`}>Merchandising</Link><Link className="btn" href={`/stores/${id}/catalog`}>Catalog</Link><button type="button" className="btn" onClick={rerun} disabled={running}>{running ? "Auditing" : "Run audit again"}</button><button type="button" className="btn danger" onClick={remove}>Delete</button></div>} />
+      <PageHeader title="Overview" lede="Your conversion score, the checks behind it, and the A/B tests suggested from them."
+        action={<button type="button" className="btn danger" onClick={remove}>Delete store</button>} />
 
       <AgentTrace token={session.token} storeId={id} running={!!running} />
       {a?.status === "failed" && <AuditError message={a.error ?? "The audit failed."} host={st.host} onRetry={rerun} />}
@@ -53,15 +53,15 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
             <div><h2>{r.name}</h2><p>{r.platform_label}. We read {r.catalog.products_read} products from the public catalog and deep-checked {r.pages_sampled} product pages.</p></div>
           </section>
           <div className="kpis">
-            <div className="kpi"><ScoreRing score={a?.score ?? null} size={72} /><div><div className="kpi-label">Audit score</div><div className="kpi-sub">{r.coverage === "full" ? `${r.pages_sampled} product pages checked` : "Site-only: no product page could be read"}</div></div></div>
+            <div className="kpi"><ScoreRing score={a?.score ?? null} size={72} /><div><div className="kpi-label">Conversion score</div><div className="kpi-sub">{r.coverage === "full" ? `${r.pages_sampled} product pages checked` : "Site-only: no product page could be read"}</div></div></div>
             <Kpi tone="blue" icon={ICONS.store} value={r.catalog.products_read || "–"} label="Products read" sub={r.catalog.products_read >= 250 || r.catalog.products_read === 100 ? "first part of the catalog (read limit)" : r.catalog.source ?? "from product pages"} />
-            <Kpi tone="orange" icon={ICONS.pulse} value={r.home.status >= 400 ? `HTTP ${r.home.status}` : `${r.home.ms} ms`} label="Home page response" sub={r.home.status >= 400 ? "blocked automated visitors, skipped" : `${Math.round(r.home.bytes / 1024)} KB of HTML`} />
+            <Kpi tone="orange" icon={ICONS.pulse} value={r.home.status >= 400 ? `HTTP ${r.home.status}` : `${r.home.ms} ms`} label="Home page speed" sub={r.home.status >= 400 ? "blocked automated visitors, skipped" : `${Math.round(r.home.bytes / 1024)} KB of HTML`} />
             <Kpi tone="violet" icon={ICONS.check} value={r.checks.filter((c) => c.status !== "pass").length} label="Checks to improve" sub={`of ${r.checks.length} run`} />
           </div>
           {r.notes.map((n) => <p key={n} className="callout">{n}</p>)}
           {r.products_preview?.length > 0 && (
             <section className="panel">
-              <header className="panel-head"><div><h2>Products we read</h2><p className="panel-hint">Straight from the store&apos;s public catalog, so you can check we are reading the right store. Showing {r.products_preview.length} of {r.catalog.products_read}.</p></div></header>
+              <header className="panel-head"><div><h2>Products in this scan</h2><p className="panel-hint">Straight from the store&apos;s public catalog, so you can check we are reading the right store. Showing {r.products_preview.length} of {r.catalog.products_read}.</p></div></header>
               <div className="pgrid">{r.products_preview.map((p) => (
                 <a key={p.url} className="pcard" href={p.url} target="_blank" rel="noreferrer">
                   <Thumb src={p.image} alt={p.title} className="pimg" fallback="" />
@@ -70,7 +70,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
                 </a>))}</div>
             </section>)}
           <section className="panel">
-            <header className="panel-head"><div><h2>What the audit found</h2><p className="panel-hint">Each row is counted by code across the product pages that were read. Worst first.</p></div></header>
+            <header className="panel-head"><div><h2>What the scan found</h2><p className="panel-hint">Each check is counted across the product pages we read. Weakest first.</p></div></header>
             {sorted.map((c) => (
               <div key={c.id} className="check-row">
                 <div><div className="t">{c.title}</div>{c.status !== "pass" && c.why && <div className="w">{c.why}</div>}
@@ -78,7 +78,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
                 <div className="bar"><i className={c.status} style={{ width: `${Math.round(c.pass_rate * 100)}%` }} /></div>
                 <Chip kind={c.status === "pass" ? "good" : c.status === "warn" ? "warn" : "high"}>{c.passed} of {c.total}</Chip>
               </div>))}
-            {r.page_cards?.length > 0 && <><h3 className="subhead">Product pages we checked</h3><div className="pgrid">{r.page_cards.map((p) => (
+            {r.page_cards?.length > 0 && <><h3 className="subhead">Pages we checked in detail</h3><div className="pgrid">{r.page_cards.map((p) => (
               <a key={p.url} className="pcard" href={p.url} target="_blank" rel="noreferrer"><Thumb src={p.image} alt={p.title} className="pimg" fallback="" /><div className="pt">{p.title || p.url}</div>
                 <div className="pp">{p.missing.length === 0 ? <span className="okc">Nothing missing</span> : <span className="oos">Missing: {p.missing.map((m) => r.checks.find((c) => c.id === m)?.title.toLowerCase() ?? m).slice(0, 3).join(", ")}{p.missing.length > 3 ? ` +${p.missing.length - 3}` : ""}</span>}</div></a>))}</div></>}
             <p className="disclaimer">{r.limits}</p>
@@ -87,21 +87,21 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
 
       <div className="dash-grid">
         <section className="panel">
-          <header className="panel-head"><div><h2>Suggested tests</h2><p className="panel-hint">Based on the checks that failed on the pages above, each with the pages where it was seen. We show the top few. Nothing runs until you approve and start it.</p></div></header>
-          {recs.loading ? <Loading lines={2} /> : !recs.data || recs.data.length === 0 ? <EmptyViz icon={ICONS.bulb} title="No suggestions yet" text="Suggestions appear when an audit finds something to improve." /> : recs.data.map((x) => (
+          <header className="panel-head"><div><h2>Test ideas</h2><p className="panel-hint">Built from the checks that failed above. Nothing runs on your store until you approve and start it.</p></div></header>
+          {recs.loading ? <Loading lines={2} /> : !recs.data || recs.data.length === 0 ? <EmptyViz icon={ICONS.bulb} title="No test ideas yet" text="Ideas appear when a scan finds something to improve." /> : recs.data.map((x) => (
             <div key={x.id} className="rec"><div className="body"><h3>{x.title} {x.evidence.source === "agent" && <Chip kind="good">AI agent</Chip>} {x.evidence.verified && <Chip kind="good">Preview verified on the live page</Chip>} {x.evidence.change_kind === "template" && <Chip kind="neutral">Example placement</Chip>}</h3><p>{x.rationale}</p>{x.evidence.verified && <p className="muted small verified-line">Checked just after the audit: <code>{x.evidence.verified.selector}</code> exists on the page. {x.evidence.verified.action === "hide" ? "It would be hidden." : <>It reads &ldquo;{x.evidence.verified.before || "(empty)"}&rdquo; today.</>}</p>}{x.evidence.pages && x.evidence.pages.length > 0 && <div className="evid"><span>Seen on:</span>{x.evidence.pages.map((pg) => <a key={pg.url} href={pg.url} target="_blank" rel="noreferrer" title={pg.title}><Thumb src={pg.image} alt={pg.title} className="eimg" fallback="" /><em>{pg.title || "page"}</em></a>)}</div>}</div>
               <div className="acts">{x.evidence.change && <button className="btn" type="button" onClick={() => setPreviewRec(x)}>Preview change</button>}{x.status === "pending" ? <><button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></> : x.experiment_id ? <Link className="btn" href={`/experiments/${x.experiment_id}`}>Open test</Link> : <Chip kind="neutral">Rejected</Chip>}</div></div>))}
         </section>
         <section className="panel">
-          <header className="panel-head"><div><h2>Experiments</h2><p className="panel-hint">A/B tests on this store.</p></div><button type="button" className="btn" onClick={() => setShowForm(true)}>New test</button></header>
-          {exps.loading ? <Loading lines={2} /> : !exps.data || exps.data.length === 0 ? <EmptyViz icon={ICONS.flask} title="No experiments yet" text="Approve a suggestion or create your own test." /> : (
+          <header className="panel-head"><div><h2>A/B tests</h2><p className="panel-hint">Tests running or finished on this store.</p></div><button type="button" className="btn" onClick={() => setShowForm(true)}>New test</button></header>
+          {exps.loading ? <Loading lines={2} /> : !exps.data || exps.data.length === 0 ? <EmptyViz icon={ICONS.flask} title="No A/B tests yet" text="Approve a test idea, or create your own." /> : (
             <ul className="plain">{exps.data.map((x) => <li key={x.id}><Link href={`/experiments/${x.id}`}>{x.name}</Link> <Chip kind={x.status === "running" ? "open" : "neutral"}>{x.status}</Chip>{x.verdict && <Chip kind={DECISION[x.verdict.decision]?.kind ?? "neutral"}>{DECISION[x.verdict.decision]?.label}</Chip>}</li>)}</ul>)}
         </section>
       </div>
       <div style={{ height: 14 }} />
-      <details className="acc"><summary><span>Turn on live A/B tests (optional)</span><small>Needs one line added to your store theme</small></summary>
+      <details className="acc"><summary><span>Track visitors and run A/B tests</span><small>Optional. One line added to your theme</small></summary>
       <section className="inner">
-        <p className="panel-hint">The audit above works without this. Add this one line to your store only if you want ConvertIQ to count real visits, add-to-carts and purchases, and run A/B tests. Ask whoever manages your store theme to paste it, or follow the steps for your platform below.</p><div style={{ height: 8 }} /><div>
+        <p className="panel-hint">The scan works without this. Add this one line to your store only if you want ConvertIQ to count real visits, add-to-carts and purchases, and run A/B tests. Ask whoever manages your store theme to paste it, or follow the steps for your platform below.</p><div style={{ height: 8 }} /><div>
           <div className="status-line"><span className={`dot ${st.snippet_seen ? "on" : "pulse"}`} />{st.snippet_seen ? `Snippet detected, ${st.events.toLocaleString()} events received` : "Waiting for the first visit with the snippet"}</div></div>
         <div className="tabs">{(["shopify", "woocommerce", "other"] as const).map((t) => <button key={t} type="button" className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t === "other" ? "Other platforms" : t === "shopify" ? "Shopify" : "WooCommerce"}</button>)}</div>
         <div className="code" role="region" aria-label="Snippet"><button type="button" className="btn copy" onClick={() => { navigator.clipboard?.writeText(snippet); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>{snippet}</div>
@@ -109,7 +109,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
         <p className="disclaimer">The snippet stores one anonymous visitor id in the browser and collects page, add-to-cart and purchase events. It reads no names, emails or card details.</p>
       </section></details>
 
-      <details className="acc"><summary><span>Platform connection (optional)</span><small>Read-only orders and revenue</small></summary><Connector storeId={id} platform={st.platform} /></details>
+      <details className="acc"><summary><span>Connect your platform</span><small>Optional. Read-only orders and revenue</small></summary><Connector storeId={id} platform={st.platform} /></details>
       <div style={{ height: 14 }} />
       {previewRec && <PreviewModal recId={previewRec.id} title={previewRec.title} example={previewRec.evidence.change_kind === "template"} verified={previewRec.evidence.verified} onClose={() => setPreviewRec(null)} />}
       {showForm && <NewTest storeId={id} onClose={() => setShowForm(false)} onDone={(eid) => router.push(`/experiments/${eid}`)} />}
@@ -169,7 +169,7 @@ function Connector({ storeId, platform }: { storeId: string; platform: string })
   const d = info.data;
   return (
     <section className="panel">
-      <header className="panel-head"><div><h2>Platform connection (optional)</h2><p className="panel-hint">Read-only access to recent orders and revenue, so ConvertIQ has a baseline even before the snippet has traffic. The key is encrypted and never shown again.</p></div></header>
+      <header className="panel-head"><div><h2>Connect your platform</h2><p className="panel-hint">Read-only access to recent orders and revenue, so ConvertIQ has a baseline even before the snippet has traffic. The key is encrypted and never shown again.</p></div></header>
       {info.loading ? <Loading lines={1} /> : d?.connected ? (
         <>
           {d.error ? <p className="error-text">{d.error}</p> : d.summary && <div className="stats"><div className="stat"><div className="stat-value">{d.summary.orders}{d.summary.capped ? "+" : ""}</div><div className="stat-label">Orders in the last {d.summary.days} days</div></div><div className="stat"><div className="stat-value">{d.summary.revenue.toLocaleString()} {d.summary.currency ?? ""}</div><div className="stat-label">Order value</div></div></div>}

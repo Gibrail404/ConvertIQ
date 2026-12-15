@@ -1,0 +1,61 @@
+"use client";
+import { createContext, use, useContext, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useSession } from "@/components/providers";
+import { call, useApi, type AlertList, type CrawlRunT, type Store } from "@/lib/api";
+import { PlatformBadge } from "@/components/ui";
+import { STORE_TABS } from "@/lib/nav";
+
+const ScanCtx = createContext<{ scan: () => Promise<void>; scanning: boolean }>({ scan: async () => undefined, scanning: false });
+/** Starts one scan: the conversion audit and the full catalog read together. */
+export const useScan = () => useContext(ScanCtx);
+
+export default function StoreLayout({ children, params }: { children: ReactNode; params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  const { session } = useSession();
+  const path = usePathname();
+  const store = useApi<Store>(session.token, `/v1/stores/${id}`, { pollMs: 3000, poll: (s) => s.audit?.status === "running" });
+  const crawl = useApi<{ run: CrawlRunT | null }>(session.token, `/v1/stores/${id}/crawl`, { pollMs: 2500, poll: (d) => d.run?.status === "queued" || d.run?.status === "running" });
+  const alerts = useApi<AlertList>(session.token, `/v1/alerts?store_id=${id}&unread=true`);
+  const [starting, setStarting] = useState(false);
+  const st = store.data;
+  const scanning = starting || st?.audit?.status === "running" || crawl.data?.run?.status === "queued" || crawl.data?.run?.status === "running";
+  async function scan() {
+    setStarting(true);
+    try {
+      await Promise.allSettled([call(session.token, `/v1/stores/${id}/audit`, { method: "POST" }), call(session.token, `/v1/stores/${id}/crawl`, { method: "POST" })]);
+      store.reload(); crawl.reload();
+    } finally { setStarting(false); }
+  }
+  const score = st?.audit?.score ?? null;
+  const tone = score == null ? "" : score >= 80 ? "" : score >= 60 ? "warn" : "bad";
+  const unread = alerts.data?.unread ?? 0;
+  return (
+    <ScanCtx.Provider value={{ scan, scanning }}>
+      <div className="store-bar">
+        <Link href="/stores" className="crumb">← All stores</Link>
+        <div className="store-top" style={{ marginTop: 10 }}>
+          <div className="store-id">
+            <span className="avatar" aria-hidden="true">{(st?.name || st?.host || "?").slice(0, 1).toUpperCase()}</span>
+            <div style={{ minWidth: 0 }}>
+              <h2>{st?.name || st?.host || "Loading"}</h2>
+              <div className="sub">{st && <><a href={st.url} target="_blank" rel="noreferrer">{st.host}</a><PlatformBadge platform={st.platform} /></>}</div>
+            </div>
+          </div>
+          {score != null && <span className={`scorepill ${tone}`} title="Latest conversion score out of 100"><i />{Math.round(score)}<small className="muted">/100</small></span>}
+          {scanning && <span className="scanning" role="status"><span className="spinner" aria-hidden="true" />Scanning</span>}
+          <button type="button" className="btn primary" onClick={scan} disabled={scanning}>{scanning ? "Scanning…" : "Scan store"}</button>
+        </div>
+        <nav className="storetabs" aria-label="Store sections">
+          {STORE_TABS.map((t) => {
+            const href = `/stores/${id}${t.path}`;
+            const active = t.path === "" ? path === href : path.startsWith(href);
+            return <Link key={t.path} href={href} className={active ? "active" : ""} title={t.hint} aria-current={active ? "page" : undefined}>{t.label}{t.path === "/monitor" && unread > 0 && <span className="badge-n">{unread}</span>}</Link>;
+          })}
+        </nav>
+      </div>
+      {children}
+    </ScanCtx.Provider>
+  );
+}

@@ -12,9 +12,9 @@ export default function Experiments() {
   const shown = (data ?? []).filter((e) => inBrand(e, brand, data ?? []));
   return (
     <>
-      <PageHeader title="Experiments" lede="Every A/B test across your stores, with the verdict from the referee: ship, keep running, stop, or invalid." action={<BrandFilter items={data ?? []} value={brand} onChange={setBrand} />} />
+      <PageHeader title="A/B tests" lede="Every test across your stores, with an honest verdict: ship it, keep running, stop, or invalid." action={<BrandFilter items={data ?? []} value={brand} onChange={setBrand} />} />
       {loading && !data ? <Loading what="Loading experiments" /> : error ? <ErrorBox message={error} onRetry={reload} /> : !data || data.length === 0 ? (
-        <section className="panel"><EmptyViz icon={ICONS.flask} title="No experiments yet" text="Approve a suggested test, or create your own from a store page." href="/recommendations" cta="See suggestions" /></section>
+        <section className="panel"><EmptyViz icon={ICONS.flask} title="No A/B tests yet" text="Approve a test idea, or create your own from a store's Overview." href="/recommendations" cta="See test ideas" /></section>
       ) : (
         <section className="panel"><div className="table-wrap"><table className="etable">
           <thead><tr><th>Experiment</th><th>Store</th><th>Status</th><th>Visitors</th><th>Control</th><th>Variant</th><th>Verdict</th></tr></thead>

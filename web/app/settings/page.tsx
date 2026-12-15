@@ -31,13 +31,13 @@ export default function Settings() {
   const meta = useApi<{ version: string; llm_configured: boolean }>(session.token, "/v1/meta");
   return (
     <>
-      <PageHeader title="Settings" lede="Your account and how ConvertIQ is connected." />
+      <PageHeader title="Settings" lede="Your account, your AI key and how your drafts sound." />
       <Card title="Account"><ul className="plain"><li><b>Name</b> {session.name}</li><li><b>Email</b> {session.email}</li></ul><div className="row"><button className="btn" type="button" onClick={signOut}>Sign out</button></div></Card>
       <Card title="Brand guidelines" hint="A few lines about your voice. They are given to the AI that drafts product descriptions. Every check still applies: no invented facts, numbers or claims.">
         <textarea aria-label="Brand guidelines" rows={4} maxLength={1200} style={{ width: "100%" }} value={voice ?? brand.data?.text ?? ""} onChange={(e) => setVoice(e.target.value)} placeholder="Warm and plain. Short sentences. No exclamation marks." />
         <div className="row"><button type="button" className="btn primary" onClick={saveVoice}>Save</button>{voiceMsg && <span className="muted" role="status">{voiceMsg}</span>}</div>
       </Card>
-      <Card title="Gemini API key" hint="The AI agent that writes your recommendations runs on your own key from Google AI Studio. Without a key it stays off and the built-in checks are used.">
+      <Card title="AI key (Gemini)" hint="AI explanations and descriptions run on your own Google AI Studio key. Without one, the built-in checks and rule-based text are used.">
         <dl className="keyfacts">
           <div><dt>Status</dt><dd className={`st-${u?.state ?? "none"}`}>{status}</dd></div>
           {u?.has_key && <>

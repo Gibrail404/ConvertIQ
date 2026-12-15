@@ -5,7 +5,7 @@ import { useSession } from "@/components/providers";
 import { call, useApi, type FixList, type FixT } from "@/lib/api";
 import { Chip, EmptyViz, ErrorBox, ICONS, Loading, PageHeader } from "@/components/ui";
 
-const TABS: [string, string][] = [["draft", "Drafts"], ["approved", "Approved"], ["applied", "Applied"], ["verified", "Verified"], ["failed", "Not found"]];
+const TABS: [string, string][] = [["draft", "Drafts"], ["approved", "Approved"], ["applied", "Applied"], ["verified", "Verified"], ["failed", "Needs another look"]];
 const RESULT: Record<string, string> = { verified: "Verified: the change is live", not_found: "Not found: the page does not show the change yet", regressed: "Regressed: the change was there and is now gone", unreachable: "Could not read the page, so nothing is concluded" };
 
 function Row({ f, token, id, reload }: { f: FixT; token: string; id: string; reload: () => void }) {
@@ -47,15 +47,15 @@ export default function FixesPage({ params }: { params: Promise<{ id: string }> 
   const approved = data?.counts?.approved ?? 0;
   return (
     <>
-      <PageHeader title="Fixes" lede={<>ConvertIQ drafts the change; you review, edit and approve it, make it in your store, and ConvertIQ checks the page. It never changes your store. <Link href={`/stores/${id}/opportunities`}>Opportunities</Link></>} />
+      <PageHeader title="Fixes" lede="ConvertIQ drafts the change. You edit, approve and make it in your store, then ConvertIQ checks the page. It never edits your store." />
       <div className="row" style={{ marginBottom: 12 }}>
-        <button type="button" className="btn primary" disabled={busy} onClick={generate}>{busy ? "Drafting…" : "Draft fixes"}</button>
-        {approved > 0 && <a className="btn" href="#" onClick={async (e) => { e.preventDefault(); const r = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? ""}/v1/stores/${id}/fixes/export.csv`, { headers: { authorization: `Bearer ${session.token}` } }); const u = URL.createObjectURL(await r.blob()); const a = document.createElement("a"); a.href = u; a.download = "convertiq-fixes.csv"; a.click(); URL.revokeObjectURL(u); }}>Export approved ({approved}) as CSV</a>}
+        <button type="button" className="btn primary" disabled={busy} onClick={generate}>{busy ? "Drafting…" : "Draft new fixes"}</button>
+        {approved > 0 && <a className="btn" href="#" onClick={async (e) => { e.preventDefault(); const r = await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? ""}/v1/stores/${id}/fixes/export.csv`, { headers: { authorization: `Bearer ${session.token}` } }); const u = URL.createObjectURL(await r.blob()); const a = document.createElement("a"); a.href = u; a.download = "convertiq-fixes.csv"; a.click(); URL.revokeObjectURL(u); }}>Download approved ({approved}) as CSV</a>}
         {msg && <span className="muted">{msg}</span>}
       </div>
       <div className="tabs" role="tablist">{TABS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}{data?.counts?.[k] ? ` (${data.counts[k]})` : ""}</button>)}</div>
       {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading what="Loading fixes" /> : items.length === 0 ? (
-        <EmptyViz icon={ICONS.bulb} title="Nothing here yet" text={tab === "draft" ? "Press Draft fixes to prepare titles, descriptions, canonical links and structured data from what ConvertIQ found." : "Fixes move here as you approve, apply and verify them."} href={`/stores/${id}/opportunities`} cta="See opportunities" />
+        <EmptyViz icon={ICONS.bulb} title="No fixes here" text={tab === "draft" ? "Press Draft new fixes to prepare titles, descriptions, canonical links and structured data from your scan." : "Fixes move here as you approve, apply and check them."} href={`/stores/${id}/opportunities`} cta="See priorities" />
       ) : items.map((f) => <Row key={f.id + f.status + f.proposed.text} f={f} token={session.token} id={id} reload={reload} />)}
     </>
   );

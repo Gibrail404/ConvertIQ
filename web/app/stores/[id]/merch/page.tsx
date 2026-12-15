@@ -32,7 +32,7 @@ function Collections({ token, id }: { token: string; id: string }) {
   const [open, setOpen] = useState<string | null>(null);
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (loading && !data) return <Loading what="Loading collections" />;
-  if (!data?.run_id) return <EmptyViz icon={ICONS.store} title="Read the catalog first" text="Collection analysis needs the catalog and collections." href={`/stores/${id}/catalog`} cta="Read the catalog" />;
+  if (!data?.run_id) return <EmptyViz icon={ICONS.store} title="Scan the catalog first" text="Collection analysis needs the catalog and its collections." href={`/stores/${id}/catalog`} cta="Go to catalog" />;
   return (
     <section className="card"><p className="muted">{data.note}{data.over_placed_products ? ` ${data.over_placed_products} products sit in more than 6 collections.` : ""}</p>
       <div className="table-wrap"><table className="table"><thead><tr><th>Collection</th><th className="num">Products</th><th className="num">Median price</th><th className="num">Sold out</th><th>Filters / sort</th><th>Issues</th><th /></tr></thead><tbody>
@@ -69,7 +69,7 @@ export default function MerchPage({ params }: { params: Promise<{ id: string }> 
   const [tab, setTab] = useState<"collections" | "duplicates">("collections");
   return (
     <>
-      <PageHeader title="Merchandising" lede={<>Collections and duplicate products, from the public catalog. <Link href={`/stores/${id}/health`}>Health</Link> · <Link href={`/stores/${id}/catalog`}>Catalog</Link></>} />
+      <PageHeader title="Collections" lede="Which collections need work, how products are ordered, and which products look like duplicates." />
       <div className="tabs" role="tablist">{(["collections", "duplicates"] as const).map((t) => <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>)}</div>
       {tab === "collections" ? <Collections token={session.token} id={id} /> : <Duplicates token={session.token} id={id} />}
     </>

@@ -17,12 +17,12 @@ export default function Recommendations() {
   const pending = shown.filter((r) => r.status === "pending"), done = shown.filter((r) => r.status !== "pending");
   return (
     <>
-      <PageHeader title="Recommendations" lede="Tests suggested by the audits. Approving creates a draft test. Nothing changes on your store until you also start it." action={<BrandFilter items={data ?? []} value={brand} onChange={setBrand} />} />
+      <PageHeader title="Test ideas" lede="A/B tests suggested by your scans. Approving creates a draft. Nothing changes on your store until you start the test." action={<BrandFilter items={data ?? []} value={brand} onChange={setBrand} />} />
       {loading && !data ? <Loading what="Loading suggestions" /> : error ? <ErrorBox message={error} onRetry={reload} /> : !data || data.length === 0 ? (
-        <section className="panel"><EmptyViz icon={ICONS.bulb} title="No suggestions yet" text="Audit a store and the issues found turn into suggested tests here." href="/stores" cta="Audit a store" /></section>
+        <section className="panel"><EmptyViz icon={ICONS.bulb} title="No test ideas yet" text="Scan a store and the problems we find turn into test ideas here." href="/stores" cta="Scan a store" /></section>
       ) : (
         <>
-          <section className="panel"><header className="panel-head"><div><h2>Waiting for your decision</h2></div></header>
+          <section className="panel"><header className="panel-head"><div><h2>Waiting for you</h2></div></header>
             {pending.length === 0 ? <p className="muted">All caught up.</p> : pending.map((x) => (
               <div key={x.id} className="rec"><div className="body"><h3>{x.title} <Chip kind={x.severity === "high" ? "high" : "warn"}>{x.severity}</Chip> {x.evidence.source === "agent" && <Chip kind="good">Written by the AI agent</Chip>}</h3><p>{x.rationale}</p><p className="small"><Link href={`/stores/${x.store_id}`}>{x.store_name}</Link></p></div>
                 <div className="acts">{x.evidence.change && <button className="btn" type="button" onClick={() => setPreviewRec(x)}>Preview change</button>}<button className="btn primary" type="button" onClick={() => decide(x.id, "approve")}>Approve</button><button className="btn" type="button" onClick={() => decide(x.id, "reject")}>Reject</button></div></div>))}

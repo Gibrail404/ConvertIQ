@@ -2,16 +2,15 @@
 import Link from "next/link";
 import { useSession } from "@/components/providers";
 import { useApi, fmtWhen, type PortfolioT } from "@/lib/api";
-import { Chip, EmptyViz, ErrorBox, ICONS, Loading, PageHeader } from "@/components/ui";
+import { Chip, EmptyViz, ErrorBox, ICONS, Loading } from "@/components/ui";
 
 const MODS: [string, string][] = [["overall", "Overall"], ["catalog", "Catalog"], ["seo", "SEO"], ["conversion", "Conversion"], ["merch", "Merch"]];
 
-export default function Portfolio() {
+export function CompareTable() {
   const { session } = useSession();
   const { data, error, loading, reload } = useApi<PortfolioT>(session.token, "/v1/portfolio");
   return (
     <>
-      <PageHeader title="All stores" lede="Scores, open work and alerts for every store side by side." />
       {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading what="Loading stores" /> : !data || data.stores.length === 0 ? <EmptyViz icon={ICONS.store} title="No stores yet" text="Add a store to see it here." href="/stores" cta="Add a store" /> : (
         <div className="panel" style={{ overflowX: "auto" }}>
           <table className="table"><thead><tr><th>Store</th>{MODS.map(([k, l]) => <th key={k}>{l}</th>)}<th>Open work</th><th>Alerts</th><th>Last read</th></tr></thead>
@@ -25,3 +24,8 @@ export default function Portfolio() {
     </>
   );
 }
+
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
+/** The old address now lands on the Stores page, compare view. */
+export default function Portfolio() { const r = useRouter(); useEffect(() => { r.replace("/stores?view=compare"); }, [r]); return null; }

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SIGNED_OUT_EVENT, STORAGE_KEY, authenticate, call, useApi, fmtTokens, fmtWhen, type Session, type Usage } from "@/lib/api";
 import { ICONS, Icon, Logo } from "@/components/ui";
+import { Palette } from "@/components/palette";
 import { PLATFORMS } from "@/lib/platforms";
 
 const MARQUEE = PLATFORMS.filter((p) => p.logo);
@@ -25,21 +26,21 @@ function Welcome({ onSave }: { onSave: (s: Session) => void }) {
     <div className="welcome">
       <section className="hero">
         <div className="brand-row"><Logo size={44} /><strong className="brand big">ConvertIQ</strong></div>
-        <h1>Find what is costing your store sales, then prove the fix.</h1>
-        <p className="lede">Paste any store link. ConvertIQ reads it, finds the problems that hurt conversion, and lets you test fixes with honest statistics.</p>
+        <h1>See what costs your store sales. <span className="grad">Prove the fix.</span></h1>
+        <p className="lede">Paste a store link. ConvertIQ scans it, ranks what to fix first, drafts the changes for you to approve, and checks they really went live.</p>
         <ul className="points">
-          <li><Icon d={ICONS.store} /><span><b>Works on any store.</b> {PLATFORMS.length}+ platforms named, and custom-built stores too, with no install for the first audit.</span></li>
-          <li><Icon d={ICONS.flask} /><span><b>Real A/B tests.</b> One snippet runs approved tests on your live store.</span></li>
-          <li><Icon d={ICONS.check} /><span><b>No made-up numbers.</b> Every figure comes from tested code, and AI text is checked against it.</span></li>
+          <li><Icon d={ICONS.store} /><span><b>Any store, no install.</b> Works on {PLATFORMS.length}+ platforms and custom-built shops. The first scan needs only the link.</span></li>
+          <li><Icon d={ICONS.flask} /><span><b>Real A/B tests.</b> Add one line to your theme and run approved tests on your live store.</span></li>
+          <li><Icon d={ICONS.check} /><span><b>No invented numbers.</b> Every figure comes from tested code. AI text is checked against the evidence before you see it.</span></li>
         </ul>
         <div className="plat-marquee" aria-label="Platforms we serve">
-          <p className="plat-title">Platforms we serve</p>
+          <p className="plat-title">Works with</p>
           {[0, 1].map((row) => (
             <div key={row} className={`marq-row ${row ? "rev" : ""}`}>
               <div className="marq-track">{[0, 1].map((dup) => <ul key={dup} aria-hidden={dup === 1}>{(row ? [...MARQUEE].reverse() : MARQUEE).map((p) => <li key={p.name} className="plat-chip"><img src={`/platforms/${p.logo}.svg`} alt="" width={30} height={30} loading="lazy" />{p.name}</li>)}</ul>)}</div>
             </div>
           ))}
-          <p className="plat-note">Detected from the page and the public catalog. A store built from scratch is audited too.</p>
+          <p className="plat-note">Detected from the page and the public catalog. Custom-built stores are scanned too.</p>
         </div>
       </section>
       <form className="card form auth-card" onSubmit={submit}>
@@ -48,33 +49,37 @@ function Welcome({ onSave }: { onSave: (s: Session) => void }) {
         <label>Email<input value={email} onChange={(e) => setEmail(e.target.value)} required type="email" autoComplete="email" /></label>
         <label>Password{signup && " (at least 8 characters)"}<input value={password} onChange={(e) => setPassword(e.target.value)} required type="password" minLength={signup ? 8 : undefined} maxLength={128} autoComplete={signup ? "new-password" : "current-password"} /></label>
         {error && <p role="alert" className="error-text">{error}</p>}
-        <button className="btn primary" type="submit" disabled={busy}>{busy ? "Please wait" : signup ? "Create account" : "Sign in"}</button>
+        <button className="btn primary" type="submit" disabled={busy}>{busy ? "Please wait" : signup ? "Create my account" : "Sign in"}</button>
         <p className="muted">{signup ? "Already have an account?" : "New here?"} <button type="button" className="linklike" onClick={() => { setMode(signup ? "login" : "signup"); setError(null); }}>{signup ? "Sign in" : "Create an account"}</button></p>
       </form>
     </div>
   );
 }
 
-const NAV: [string, string, string, string][] = [
-  ["/dashboard", "Dashboard", "Numbers at a glance", ICONS.grid],
-  ["/stores", "Stores", "Add a store, run an audit", ICONS.store],
-  ["/portfolio", "All stores", "Scores and alerts side by side", ICONS.grid],
-  ["/experiments", "Experiments", "A/B tests and verdicts", ICONS.flask],
-  ["/recommendations", "Recommendations", "Suggested tests to approve", ICONS.bulb],
-  ["/settings", "Settings", "Account and install help", ICONS.gear],
+const NAV: [string, string, string][] = [
+  ["/dashboard", "Home", ICONS.grid],
+  ["/stores", "Stores", ICONS.store],
+  ["/experiments", "A/B tests", ICONS.flask],
+  ["/recommendations", "Test ideas", ICONS.bulb],
+  ["/settings", "Settings", ICONS.gear],
 ];
 
 export function Providers({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
   const path = usePathname();
+  const [palette, setPalette] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
   const save = (s: Session | null) => { setSession(s); try { s ? localStorage.setItem(STORAGE_KEY, JSON.stringify(s)) : localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ } };
   useEffect(() => {
     try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) setSession(JSON.parse(raw)); } catch { /* ignore */ }
     setReady(true);
+    setTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark");
+    const key = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((o) => !o); } };
+    window.addEventListener("keydown", key);
     const out = () => save(null);
     window.addEventListener(SIGNED_OUT_EVENT, out);
-    return () => window.removeEventListener(SIGNED_OUT_EVENT, out);
+    return () => { window.removeEventListener(SIGNED_OUT_EVENT, out); window.removeEventListener("keydown", key); };
   }, []);
   if (!ready) return <div className="boot"><span className="spinner" aria-hidden="true" /></div>;
   if (!session) return <Welcome onSave={save} />;
@@ -82,20 +87,22 @@ export function Providers({ children }: { children: ReactNode }) {
     <Ctx.Provider value={{ session, signOut: () => { call(session.token, "/v1/auth/logout", { method: "POST" }).catch(() => undefined); save(null); } }}>
       <div className="app">
         <aside className="sidebar">
-          <div className="brand-row"><Logo size={36} /><div><strong className="brand">ConvertIQ</strong><div className="brand-sub">Conversion intelligence</div></div></div>
+          <div className="brand-row"><Logo size={36} /><div><strong className="brand">ConvertIQ</strong><div className="brand-sub">Store growth, verified</div></div></div>
+          <button type="button" className="search-btn" onClick={() => setPalette(true)} aria-label="Quick search"><Icon d="M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-4.3-4.3" /><span>Search</span><span className="kbd">Ctrl K</span></button>
           <nav aria-label="Main">
             <div className="nav-group">
-              {NAV.map(([href, label, hint, icon]) => (
-                <Link key={href} href={href} className={path.startsWith(href) ? "active" : ""}>
+              {NAV.map(([href, label, icon]) => (
+                <Link key={href} href={href} className={path.startsWith(href) || (href === "/stores" && path.startsWith("/portfolio")) ? "active" : ""}>
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
-                  <span className="nav-text">{label}<span className="nav-hint" aria-hidden="true">{hint}</span></span>
+                  <span className="nav-text">{label}</span>
                 </Link>))}
             </div>
           </nav>
           <CreditMeter token={session.token} path={path} />
-          <div className="who"><span title={session.email}>{session.name}</span><button type="button" className="linklike" onClick={() => { call(session.token, "/v1/auth/logout", { method: "POST" }).catch(() => undefined); save(null); }}>Sign out</button></div>
+          <div className="who"><span title={session.email}>{session.name}</span><button type="button" className="theme-btn" aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} onClick={() => { const t = theme === "dark" ? "light" : "dark"; setTheme(t); document.documentElement.dataset.theme = t; try { localStorage.setItem("convertiq-theme", t); } catch { /* ignore */ } }}><Icon d={theme === "dark" ? "M12 3v2M12 19v2M5 5l1.4 1.4M17.6 17.6L19 19M3 12h2M19 12h2M5 19l1.4-1.4M17.6 6.4L19 5M12 8a4 4 0 100 8 4 4 0 000-8z" : "M20 14a8 8 0 01-10-10 8 8 0 1010 10z"} /></button><button type="button" className="linklike" onClick={() => { call(session.token, "/v1/auth/logout", { method: "POST" }).catch(() => undefined); save(null); }}>Sign out</button></div>
         </aside>
-        <main>{children}</main>
+        <main><div className="routebar" key={"r" + path} aria-hidden="true" /><div className="page" key={path.split("/").slice(0, 4).join("/")}>{children}</div></main>
+        <Palette token={session.token} path={path} open={palette} onClose={() => setPalette(false)} />
       </div>
     </Ctx.Provider>
   );

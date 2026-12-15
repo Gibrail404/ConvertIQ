@@ -11,7 +11,7 @@ export default function ExperimentPage({ params }: { params: Promise<{ id: strin
   const { session } = useSession();
   const { data: e, error, loading, reload } = useApi<Experiment>(session.token, `/v1/experiments/${id}`, { pollMs: 8000, poll: (x) => x.status === "running" });
   const [err, setErr] = useState<string | null>(null);
-  if (loading && !e) return <><PageHeader title="Experiment" lede="Loading." /><Loading what="Loading the experiment" /></>;
+  if (loading && !e) return <><PageHeader title="A/B test" lede="Loading." /><Loading what="Loading the test" /></>;
   if (error || !e) return <ErrorBox message={error ?? "Not found."} onRetry={reload} />;
   const v = e.verdict, d = v ? DECISION[v.decision] : null;
   async function act(a: "start" | "pause" | "stop") { setErr(null); try { await call(session.token, `/v1/experiments/${id}/${a}`, { method: "POST" }); reload(); } catch (x) { setErr((x as Error).message); } }
