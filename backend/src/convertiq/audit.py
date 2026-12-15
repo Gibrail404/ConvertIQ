@@ -7,6 +7,7 @@ No traffic data is involved, and the result says so.
 from __future__ import annotations
 
 import re
+import time
 from collections import Counter
 from typing import Any
 from urllib.parse import urlparse
@@ -104,19 +105,24 @@ def find_logo(soup: BeautifulSoup, origin: str) -> str | None:
     return urljoin(origin, og["content"]) if og and og.get("content") else None
 
 
-def run_audit(raw_url: str, max_pages: int = 8, progress: Any = None) -> dict[str, Any]:
+def run_audit(raw_url: str, max_pages: int = 8, progress: Any = None, budget: float = 75.0) -> dict[str, Any]:
     emit = progress or (lambda *a, **k: None)      # emit(kind, text, **extra): lets a caller show each step as it happens
     origin = normalise_store_url(raw_url)
     base = urlparse(origin)
     origin = f"{base.scheme}://{base.netloc}"
     notes: list[str] = []
+    deadline = time.monotonic() + budget       # one wall-clock budget for the whole audit: a slow site yields a partial result, not a hang
     try:
         home = fetch(origin)
     except FetchError as e:
         raise FetchError(f"Could not open the store: {e}") from None
-    if home.status >= 400:
-        raise FetchError(f"The store answered with HTTP {home.status}, so it could not be read (it may block automated visitors).")
-    emit("open", f"Opened {base.netloc} in {home.ms} ms", ok=True)
+    blocked = home.status >= 400
+    if blocked:
+        # Many stores refuse automated visitors on the home page but leave their catalog and sitemap open, so try those before giving up.
+        emit("open", f"The home page answered HTTP {home.status} (the store blocks automated visitors). Trying the public catalog and sitemap instead.", ok=False)
+        home = Page(home.url, home.status, "", {}, home.ms)          # never parse or detect from a block page
+    else:
+        emit("open", f"Opened {base.netloc} in {home.ms} ms", ok=True)
     det = detect(home.text, home.headers)
     soup = BeautifulSoup(home.text, "lxml")
     title = (soup.title.string or "").strip() if soup.title else ""
@@ -153,9 +159,17 @@ def run_audit(raw_url: str, max_pages: int = 8, progress: Any = None) -> dict[st
                 urls.append(u)
             if len(urls) >= max_pages:
                 break
+    if blocked and not urls:
+        raise FetchError(f"{base.netloc.removeprefix('www.')} blocks automated visitors (HTTP {home.status}) and its public catalog and sitemap could not be read either, so there is nothing to audit. "
+                         "This is the store's own bot protection, not a fault in the link. Stores on Shopify or WooCommerce usually still work; large retail sites with strict protection do not.")
+    if blocked:
+        notes.append(f"The home page answered HTTP {home.status} because the store blocks automated visitors, so it was skipped. Products and product pages were read from the public catalog and sitemap. Home page checks (mobile viewport, title and description, speed, page weight) were not run.")
     words_by_url = {p.url: p.description_words for p in products}
     pages: list[dict[str, Any]] = []
     for u in urls[:max_pages]:
+        if time.monotonic() > deadline:
+            notes.append(f"The audit stopped reading after {int(budget)} seconds because the site was slow, so it covers {len(pages)} of {min(len(urls), max_pages)} planned product pages.")
+            break
         try:
             pg = fetch(u)
             if pg.status == 200:
@@ -184,6 +198,8 @@ def run_audit(raw_url: str, max_pages: int = 8, progress: Any = None) -> dict[st
         checks.append({"id": cid, "scope": "product", "title": c["title"], "weight": c["weight"], "passed": len(ok), "total": len(pages), "pass_rate": round(rate, 3),
                        "status": "pass" if rate >= 0.8 else "warn" if rate >= 0.5 else "fail", "why": c["why"], "failing_urls": [p["url"] for p in bad][:4]})
     for cid, c in SITE_CHECKS.items():
+        if blocked and cid != "https":
+            continue          # the home page was not readable, so a result here would be a guess
         checks.append({"id": cid, "scope": "site", "title": c["title"], "weight": c["weight"], "passed": int(site[cid]), "total": 1, "pass_rate": float(site[cid]), "status": "pass" if site[cid] else "fail", "why": "", "failing_urls": []})
     wsum = sum(c["weight"] for c in checks)
     # With no readable product page the score would only describe the home page, so it is withheld instead of shown as a misleading number.

@@ -55,7 +55,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
           <div className="kpis">
             <div className="kpi"><ScoreRing score={a?.score ?? null} size={72} /><div><div className="kpi-label">Audit score</div><div className="kpi-sub">{r.coverage === "full" ? `${r.pages_sampled} product pages checked` : "Site-only: no product page could be read"}</div></div></div>
             <Kpi tone="blue" icon={ICONS.store} value={r.catalog.products_read || "–"} label="Products read" sub={r.catalog.products_read >= 250 || r.catalog.products_read === 100 ? "first part of the catalog (read limit)" : r.catalog.source ?? "from product pages"} />
-            <Kpi tone="orange" icon={ICONS.pulse} value={`${r.home.ms} ms`} label="Home page response" sub={`${Math.round(r.home.bytes / 1024)} KB of HTML`} />
+            <Kpi tone="orange" icon={ICONS.pulse} value={r.home.status >= 400 ? `HTTP ${r.home.status}` : `${r.home.ms} ms`} label="Home page response" sub={r.home.status >= 400 ? "blocked automated visitors, skipped" : `${Math.round(r.home.bytes / 1024)} KB of HTML`} />
             <Kpi tone="violet" icon={ICONS.check} value={r.checks.filter((c) => c.status !== "pass").length} label="Checks to improve" sub={`of ${r.checks.length} run`} />
           </div>
           {r.notes.map((n) => <p key={n} className="callout">{n}</p>)}
