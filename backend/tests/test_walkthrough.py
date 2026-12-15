@@ -162,3 +162,14 @@ def test_every_step_carries_real_page_content_so_the_stage_is_never_empty(client
     for st in w["steps"]:
         pv = st["preview"]
         assert pv["store"] and pv["grid"] and pv["product"]["title"]
+
+
+def test_live_page_is_sanitised_same_store_only_and_cached(client, user, scanned):
+    from convertiq import livepage
+    html, n = livepage.sanitize('<html><head><script>x()</script></head><body onload="x()"><a href="javascript:x()">a</a><img data-src="/a.jpg" loading="lazy"><iframe src="//e"></iframe>'
+                                + "<p>" + "word " * 80 + "</p></body></html>", "https://shop.example/p/1")
+    assert "<script" not in html and "onload" not in html and "javascript:" not in html and "<iframe" not in html and 'src="/a.jpg"' in html and "<base" in html and "Content-Security-Policy" in html and n >= 300
+    store = client.get(f"/v1/stores/{scanned}", headers=user).json()
+    r = client.get(f"/v1/stores/{scanned}/walkthrough/page", params={"url": store["url"]}, headers=user)
+    assert r.status_code == 200 and r.json()["html"].count("<script") == 0
+    assert client.get(f"/v1/stores/{scanned}/walkthrough/page", params={"url": "https://evil.example/"}, headers=user).status_code == 422

@@ -37,6 +37,9 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
     const r = await fetch(`${SERVER}/v1/stores/${id}/walkthrough/image/${s.capture_id}`, { headers: { Authorization: "Bearer " + session.token } });
     return r.ok ? URL.createObjectURL(await r.blob()) : null;
   }, [id, session.token]);
+  const pageHtml = useCallback(async (st: TourStep) => {
+    try { const r = await call<{ html: string; usable: boolean }>(session.token, `/v1/stores/${id}/walkthrough/page?url=${encodeURIComponent(st.page_url)}`); return r.usable ? r.html : null; } catch { return null; }
+  }, [id, session.token]);
   const audioFor = useCallback(async (n: number) => {
     const r = await fetch(`${SERVER}/v1/stores/${id}/walkthrough/audio`, { method: "POST", headers: { Authorization: "Bearer " + session.token, "Content-Type": "application/json" }, body: JSON.stringify({ n, voice: (prefs ?? DEFAULT_PREFS).voice, lang: (prefs ?? DEFAULT_PREFS).lang }) });
     return r.ok ? URL.createObjectURL(await r.blob()) : null;
@@ -44,5 +47,5 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
   const share = useCallback(async () => { const r = await call<{ token: string }>(session.token, `/v1/stores/${id}/walkthrough/share`, { method: "POST" }); return `${window.location.origin}/share/${r.token}`; }, [id, session.token]);
   if (err) return <ErrorBox message={err.includes("Scan") ? "Scan the store first, then the walkthrough is ready." : err} onRetry={() => router.refresh()} />;
   if (!tour) return <Loading what="Preparing your walkthrough" />;
-  return <TourPlayer prefs={prefs ?? DEFAULT_PREFS} steps={tour.steps} imageUrl={imageUrl} audioFor={audioFor} neuralAvailable={hasKey} fixHref={(s) => (s.fix ? `/stores/${id}/opportunities` : null)} onShare={share} onClose={() => router.push(`/stores/${id}`)} />;
+  return <TourPlayer prefs={prefs ?? DEFAULT_PREFS} steps={tour.steps} imageUrl={imageUrl} pageHtml={pageHtml} audioFor={audioFor} neuralAvailable={hasKey} fixHref={(s) => (s.fix ? `/stores/${id}/opportunities` : null)} onShare={share} onClose={() => router.push(`/stores/${id}`)} />;
 }

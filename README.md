@@ -37,6 +37,8 @@ Conversion intelligence and experimentation for online stores. Paste any store l
 - Scaling to more than one API replica: set `CONVERTIQ_REDIS_URL` and rate limits plus live audit traces move to Redis, so every replica agrees. Without it everything stays in memory (one process). If Redis goes down the API keeps serving on per-process state. `GET /ready` is the load-balancer probe (database reachable, Redis state reported). Queue claims use compare-and-set, so many workers never run one job twice. Load test: `PYTHONPATH=src:. python scripts/loadtest.py --stores 50 --workers 1 4`.
 - Safety: SSRF-safe fetcher (public addresses only, redirects re-checked, size and time caps), rate limits, idempotent event ingestion, CORS open only on the public snippet endpoints.
 
+Next steps, measured latency findings and the feature roadmap: `docs/IMPROVEMENT_SPEC.md`.
+
 ## Agent harness
 The model is never trusted with a number, a link or a write. Every agent in ConvertIQ runs inside the same kind of harness: code decides what the model may see and do, and code checks what comes back.
 
@@ -102,7 +104,7 @@ So 8 of 11 stores gave a full audit, 2 gave a site-only result with the score wi
 - Sites that block automated visitors or render products only with JavaScript give a thinner audit, and the result says what could not be read.
 - A/B tests need real traffic. With little traffic the referee reports "keep running" instead of a winner, and it will not call a result early.
 - Experiment changes are applied in the browser after page load, so a brief flash of the original is possible.
-- The voice features were verified in a browser with scripted speech and a fake model, and with the browser voice. The neural Gemini voice, Hindi wording and the open-question loop have not been listened to or read with a real key in production. Tour pages are drawn as layout illustrations unless the server has a headless browser for real screenshots (`CONVERTIQ_CAPTURE`, optional).
+- The voice features were verified in a browser with scripted speech and a fake model, and with the browser voice. The neural Gemini voice, Hindi wording and the open-question loop have not been listened to or read with a real key in production. The tour shows the store's real page in a sandboxed, script-free frame fetched by the API (scripts removed); pages that only draw with JavaScript fall back to a screenshot (needs an optional headless browser, `CONVERTIQ_CAPTURE`) or to a drawing from the scanned data.
 - Single-process in-memory rate limiting, which is right for one Railway service and not for many replicas.
 - The AI agent only writes suggestions. Verdict text is still a template. The evaluation covers the audit rules and the agent's guardrails on synthetic stores; there is no eval yet of a real model's recommendation quality, and none of the referee on synthetic flawed experiments beyond its unit tests.
 - The live step trace is held in memory by the API process while an audit runs (right for one Railway service, not for several replicas); the finished trace is saved with the audit.

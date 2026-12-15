@@ -11,7 +11,8 @@ import httpx
 from fastapi import BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy import func, select
 
-from . import auth, briefing, capture as capture_mod, walkthrough as wt
+from . import auth, briefing, capture as capture_mod, livepage, walkthrough as wt
+from .safefetch import FetchError
 from .config import get_settings
 from .db import Audit, Event, Opportunity, PageCapture, Store, StoreProduct, TtsCache, User, UserSecret, Walkthrough, new_id, now
 
@@ -155,6 +156,19 @@ def register(app, ctx: SimpleNamespace) -> None:
         if not c or c.store_id != st.id:
             raise HTTPException(404, "Not found.")
         return Response(c.image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/v1/stores/{store_id}/walkthrough/page")
+    def live_page(store_id: str, url: str, s=Depends(db), user: User = Depends(current_user)):
+        """The store's real page, sanitised, for the tour's browser frame. Only pages of the owner's own store."""
+        st = own_store(store_id, user, s)
+        if not livepage.same_site(url, st.url):
+            raise HTTPException(422, "That page is not on this store.")
+        if not ctx.limiter.allow("livepage:" + user.id, 60, 60):
+            raise HTTPException(429, "Slow down a little.")
+        try:
+            return livepage.render(url)
+        except FetchError as e:
+            raise HTTPException(502, str(e)) from None
 
     # ---------- audio: free browser voice by default; neural voice only on request, cached by text ----------
     @app.post("/v1/stores/{store_id}/walkthrough/audio")
