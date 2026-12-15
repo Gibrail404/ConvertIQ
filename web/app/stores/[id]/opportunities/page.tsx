@@ -46,7 +46,7 @@ export default function OpportunitiesPage({ params }: { params: Promise<{ id: st
   const { data, error, loading, reload } = useApi<OpportunityList>(session.token, `/v1/stores/${id}/opportunities?view=${view}`);
   return (
     <>
-      <PageHeader title="Growth opportunities" lede={<>Ranked by a fixed formula from the evidence ConvertIQ found. The AI explains, it never ranks. <Link href={`/stores/${id}/health`}>Health</Link> · <Link href={`/stores/${id}/merch`}>Merchandising</Link></>} />
+      <PageHeader title="Growth opportunities" lede={<>Ranked by a fixed formula from the evidence ConvertIQ found. The AI explains, it never ranks. <Link href={`/stores/${id}/health`}>Health</Link> · <Link href={`/stores/${id}/fixes`}>Fixes</Link> · <Link href={`/stores/${id}/merch`}>Merchandising</Link></>} />
       <div className="tabs" role="tablist">{VIEWS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l}</button>)}</div>
       {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading what="Loading opportunities" /> : !data || data.items.length === 0 ? (
         <EmptyViz icon={ICONS.bulb} title={view === "verification" ? "Nothing to verify yet" : "No opportunities yet"} text={view === "verification" ? "Mark an opportunity done after you fix it, then read the store again to see whether it is gone." : "Read the store's catalog first. ConvertIQ then groups what it finds into ranked work."} href={`/stores/${id}/catalog`} cta="Read the catalog" />

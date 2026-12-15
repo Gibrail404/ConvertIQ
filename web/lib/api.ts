@@ -109,3 +109,8 @@ export type ClusterList = { run_id: string | null; counts: Record<string, number
 export type Explanation = { source: "ai" | "rules"; summary: string; why_it_matters: string; steps: string[]; evidence_ids: string[]; problems: string[] };
 export type OpportunityT = { id: string; key: string; title: string; area: string; severity: "high" | "medium" | "low"; affected: number; of_total: number; impact_kind: "observed" | "estimated" | "measured"; impact_label: string; assumptions: string[]; confidence: number; effort: number; priority: number; status: "open" | "done" | "dismissed" | "resolved"; action: string; evidence: { rules: Record<string, number>; examples: { finding_id: number | null; rule_id: string; entity_ref: string; detail: Record<string, string | number> }[] }; explanation: Explanation | null; experiment_id: string | null; verification?: string };
 export type OpportunityList = { view: string; counts: Record<string, number>; items: OpportunityT[] };
+
+// ---- fixes (Phase 5) ----
+export type VerificationT = { result: "verified" | "not_found" | "regressed" | "unreachable"; evidence: Record<string, unknown>; at: string };
+export type FixT = { id: string; opportunity_id: string | null; kind: string; field: string; entity_ref: string; rule_id: string; current: Record<string, unknown>; proposed: { text: string; where: string }; status: "draft" | "approved" | "applied" | "verified" | "failed" | "needs_ai" | "rejected"; source: "rules" | "ai" | "edited"; note: string; verifications?: VerificationT[] };
+export type FixList = { counts: Record<string, number>; items: FixT[] };

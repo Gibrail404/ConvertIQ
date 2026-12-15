@@ -7,8 +7,8 @@ from typing import Any
 from fastapi import Depends, HTTPException
 from sqlalchemy import func, select
 
-from . import analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
-from .db import ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
+from . import fixes as fix_mod, verify as verify_mod, analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
+from .db import Fix, Verification, ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
 
 SEO_CATEGORIES = [
     ("Titles", ["seo.missing_title", "seo.title_length", "seo.duplicate_title"]),
@@ -275,3 +275,174 @@ def register(app, ctx: SimpleNamespace) -> None:
         o.explanation = out
         s.commit()
         return out
+
+
+    # ---------- fixes: proposed by ConvertIQ, applied only by a person ----------
+    import csv
+    import io
+    from fastapi.responses import Response
+    from .db import new_id, now
+
+    EDITABLE_LIMITS = {"page_title": (10, 70), "meta_description": (50, 170), "product_description": (30, 1200), "h1": (3, 150)}
+
+    def fix_out(f: Fix, history: list[Verification] | None = None) -> dict[str, Any]:
+        d = {"id": f.id, "opportunity_id": f.opportunity_id, "kind": f.kind, "field": fix_mod.KIND_FIELD[f.kind], "entity_ref": f.entity_ref, "rule_id": f.rule_id, "current": f.current, "proposed": f.proposed,
+             "status": f.status, "source": f.source, "note": f.note, "updated": f.updated.isoformat()}
+        if history is not None:
+            d["verifications"] = [{"result": v.result, "evidence": v.evidence, "at": v.created.isoformat()} for v in history]
+        return d
+
+    def _fix(s, st, fid: str) -> Fix:
+        f = s.get(Fix, fid)
+        if not f or f.store_id != st.id:
+            raise HTTPException(404, "Not found.")
+        return f
+
+    @app.post("/v1/stores/{store_id}/fixes/generate")
+    def generate_fixes(store_id: str, body: dict[str, Any] | None = None, s=Depends(db), user: User = Depends(current_user)):
+        """Draft fixes for what the latest read found. Nothing is applied. Titles, meta descriptions, canonicals and structured data are built from catalog data by rule; descriptions need the AI and strict checks."""
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            raise HTTPException(409, "Read the store's catalog first.")
+        want_kinds = None
+        op_id = (body or {}).get("opportunity_id")
+        if op_id:
+            op = s.get(Opportunity, op_id)
+            if not op or op.store_id != st.id:
+                raise HTTPException(404, "Not found.")
+            want_kinds = {fix_mod.RULE_TO_KIND[r] for r in op.rule_ids if r in fix_mod.RULE_TO_KIND}
+            if not want_kinds:
+                raise HTTPException(422, "This opportunity needs a manual change; ConvertIQ has no draft for it.")
+        findings = list(s.scalars(select(Finding).where(Finding.run_id == run.id, Finding.rule_id.in_(list(fix_mod.RULE_TO_KIND)))))
+        products = {p.url: p for p in s.scalars(select(StoreProduct).where(StoreProduct.run_id == run.id))}
+        sigs = {x.url: x for x in s.scalars(select(PageSignal).where(PageSignal.run_id == run.id))}
+        existing = {(f.kind, f.entity_ref) for f in s.scalars(select(Fix).where(Fix.store_id == st.id, Fix.status.in_(["draft", "approved", "applied", "verified", "needs_ai"])))}
+        llm, calls = ctx.llm_for(s, user.id)
+        limit = min(int((body or {}).get("limit", 25)), 50)
+        ai_budget, made, skipped = 5, [], {"no_product_data": 0, "already_drafted": 0, "ai_limit": 0}
+        for f in findings:
+            kind = fix_mod.RULE_TO_KIND[f.rule_id]
+            if want_kinds is not None and kind not in want_kinds:
+                continue
+            ref = f.entity_ref
+            p = products.get(ref)
+            if p is None:
+                skipped["no_product_data"] += 1
+                continue
+            if (kind, ref) in existing:
+                skipped["already_drafted"] += 1
+                continue
+            if len(made) >= limit:
+                break
+            sg = sigs.get(ref)
+            pd = dict(title=p.title, vendor=p.vendor, product_type=p.product_type, price=p.price, currency=p.currency, url=p.url, image=p.image, in_stock=p.in_stock)
+            current: dict[str, Any] = {}
+            status, source, note = "draft", "rules", ""
+            if kind == "page_title":
+                current, text = {"text": sg.title if sg else ""}, fix_mod.gen_title(p.title, p.vendor, st.name)
+            elif kind == "meta_description":
+                current, text = {"text": sg.meta if sg else ""}, fix_mod.gen_meta(p.title, p.vendor, p.price, p.currency, st.host)
+            elif kind == "h1":
+                current, text = {"h1_count": sg.h1 if sg else 0}, p.title
+                note = "Use the product title as the single main heading on the page."
+            elif kind == "canonical":
+                current, text = {"text": sg.canonical if sg else ""}, fix_mod.self_url(p.url)
+            elif kind == "structured_data":
+                current, text = {"types": sg.jsonld if sg else []}, fix_mod.gen_jsonld(pd)
+                note = "Paste this into the product template. Check the result with Google's Rich Results Test."
+            else:
+                current = {"words": p.description_words}
+                if ai_budget <= 0:
+                    skipped["ai_limit"] += 1
+                    continue
+                ai_budget -= 1 if llm else 0
+                text, problems = fix_mod.gen_description(pd, llm)
+                if text is None:
+                    status, text, note, source = "needs_ai", "", " ".join(problems), "rules"
+                else:
+                    source = "ai"
+                    note = "Written by the AI from the product's own data and checked: length, no invented numbers, no unbacked claims. Read it and correct anything wrong before approving."
+            fx = Fix(id=new_id("fx"), store_id=st.id, opportunity_id=op_id, kind=kind, entity_ref=ref, rule_id=f.rule_id, current=current,
+                     proposed={"text": text, "field": fix_mod.KIND_FIELD[kind], "where": fix_mod.where_for(st.platform, kind)}, status=status, source=source, note=note)
+            s.add(fx)
+            existing.add((kind, ref))
+            made.append(fx)
+        if calls:
+            ctx.record_calls(s, user.id, calls)
+        s.commit()
+        return {"created": len(made), "skipped": skipped, "items": [fix_out(f) for f in made]}
+
+    @app.get("/v1/stores/{store_id}/fixes/export.csv")
+    def export_fixes(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        """Approved fixes as a spreadsheet to hand to whoever edits the store."""
+        st = own_store(store_id, user, s)
+        rows = list(s.scalars(select(Fix).where(Fix.store_id == st.id, Fix.status == "approved").order_by(Fix.kind, Fix.entity_ref)))
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(["page", "field", "current", "new_value", "where_to_change", "fix_id"])
+        for f in rows:
+            cur = f.current.get("text") if "text" in f.current else str(f.current)
+            w.writerow([f.entity_ref, fix_mod.KIND_FIELD[f.kind], cur, f.proposed.get("text", ""), f.proposed.get("where", ""), f.id])
+        return Response(out.getvalue(), media_type="text/csv", headers={"content-disposition": f'attachment; filename="convertiq-fixes-{st.host}.csv"'})
+
+    @app.get("/v1/stores/{store_id}/fixes")
+    def list_fixes(store_id: str, status: str | None = None, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        q = select(Fix).where(Fix.store_id == st.id)
+        if status:
+            q = q.where(Fix.status == status)
+        rows = list(s.scalars(q.order_by(Fix.created.desc()).limit(300)))
+        hist: dict[str, list[Verification]] = {}
+        for v in s.scalars(select(Verification).where(Verification.fix_id.in_([r.id for r in rows])).order_by(Verification.id)):
+            hist.setdefault(v.fix_id, []).append(v)
+        counts = dict(s.execute(select(Fix.status, func.count()).where(Fix.store_id == st.id).group_by(Fix.status)).all())
+        return {"counts": counts, "items": [fix_out(f, hist.get(f.id, [])) for f in rows]}
+
+    @app.post("/v1/stores/{store_id}/fixes/{fid}/edit")
+    def edit_fix(store_id: str, fid: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        f = _fix(s, st, fid)
+        if f.status in ("applied", "verified"):
+            raise HTTPException(409, "This fix is already applied. Draft a new one instead.")
+        text = str(body.get("text", "")).strip()
+        lo, hi = EDITABLE_LIMITS.get(f.kind, (1, 5000))
+        if not text or (f.kind != "structured_data" and not lo <= len(text) <= hi):
+            raise HTTPException(422, f"Text must be {lo} to {hi} characters.")
+        f.proposed = {**f.proposed, "text": text}
+        f.source, f.status, f.updated = "edited", "draft", now()
+        s.commit()
+        return fix_out(f)
+
+    @app.post("/v1/stores/{store_id}/fixes/{fid}/status")
+    def fix_status(store_id: str, fid: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        """approved (a person accepts the draft), applied (the person made the change in the store), rejected (discard)."""
+        st = own_store(store_id, user, s)
+        f = _fix(s, st, fid)
+        new = str(body.get("status", ""))
+        allowed = {"approved": {"draft"}, "applied": {"approved"}, "rejected": {"draft", "approved", "needs_ai", "failed"}}
+        if new not in allowed:
+            raise HTTPException(422, "status must be approved, applied or rejected.")
+        if f.status not in allowed[new]:
+            raise HTTPException(409, f"A fix that is {f.status} cannot become {new}. Approve it before marking it applied.")
+        if new == "approved" and not f.proposed.get("text"):
+            raise HTTPException(409, "There is no text to approve.")
+        f.status, f.updated = new, now()
+        if new == "approved":
+            f.approved_at = now()
+        if new == "applied":
+            f.applied_at = now()
+        s.commit()
+        return fix_out(f)
+
+    @app.post("/v1/stores/{store_id}/fixes/{fid}/verify")
+    def verify_one(store_id: str, fid: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        f = _fix(s, st, fid)
+        if f.status not in ("applied", "verified", "failed"):
+            raise HTTPException(409, "Only a fix marked as applied can be verified.")
+        if not ctx.limiter.allow("verify:" + user.id, 60, 3600):
+            raise HTTPException(429, "Too many checks this hour. Try again later.")
+        out = verify_mod.verify_fix(ctx.SessionLocal, fid)
+        s.expire_all()
+        return {**out, "fix": fix_out(_fix(s, st, fid))}

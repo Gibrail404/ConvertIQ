@@ -362,3 +362,35 @@ class Opportunity(Base):
     created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     updated: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     __table_args__ = (UniqueConstraint("store_id", "key", name="uq_opportunity_key"),)
+
+
+class Fix(Base):
+    """A proposed change for one page or product. Nothing is ever applied by ConvertIQ: a person approves it, makes the change, and marks it applied."""
+    __tablename__ = "fixes"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    opportunity_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    kind: Mapped[str] = mapped_column(String(20))                    # page_title | meta_description | h1 | canonical | structured_data | product_description
+    entity_ref: Mapped[str] = mapped_column(String(600))
+    rule_id: Mapped[str] = mapped_column(String(40), default="")
+    current: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)      # what the page says now
+    proposed: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)     # {"text": ..., "field": ..., "where": ...}
+    status: Mapped[str] = mapped_column(String(12), default="draft")         # draft | approved | applied | verified | failed | needs_ai
+    source: Mapped[str] = mapped_column(String(8), default="rules")          # rules | ai | edited
+    note: Mapped[str] = mapped_column(Text, default="")
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    updated: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    applied_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    verified_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    __table_args__ = (Index("ix_fix_store_status", "store_id", "status"),)
+
+
+class Verification(Base):
+    __tablename__ = "verifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    fix_id: Mapped[str] = mapped_column(ForeignKey("fixes.id", ondelete="CASCADE"), index=True)
+    result: Mapped[str] = mapped_column(String(12))                  # verified | not_found | regressed | unreachable
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)

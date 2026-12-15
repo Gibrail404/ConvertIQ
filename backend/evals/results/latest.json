@@ -488,8 +488,8 @@
   "speed": {
    "products": 50000,
    "index_build_s": 0.04,
-   "search_p50_ms": 1.71,
-   "search_p95_ms": 1.86
+   "search_p50_ms": 1.7,
+   "search_p95_ms": 1.83
   }
  },
  "diagnose": {
@@ -601,6 +601,168 @@
     "got": "rules",
     "shown_text_clean": true,
     "ok": true
+   }
+  ]
+ },
+ "fixes": {
+  "scenarios": 31,
+  "passed": 31,
+  "pass_rate": 1.0,
+  "rows": [
+   {
+    "name": "title for item-0 is 10 to 70 characters",
+    "ok": true,
+    "detail": "33: Classic Cotton Tee 0 | Plant Shop"
+   },
+   {
+    "name": "title for item-6 is 10 to 70 characters",
+    "ok": true,
+    "detail": "24: Hat by Acme | Plant Shop"
+   },
+   {
+    "name": "title for item-12 is 10 to 70 characters",
+    "ok": true,
+    "detail": "34: Classic Cotton Tee 12 | Plant Shop"
+   },
+   {
+    "name": "title for item-15 is 10 to 70 characters",
+    "ok": true,
+    "detail": "34: Classic Cotton Tee 15 | Plant Shop"
+   },
+   {
+    "name": "meta for item-1 is 50 to 170 characters",
+    "ok": true,
+    "detail": "65"
+   },
+   {
+    "name": "meta for item-6 is 50 to 170 characters",
+    "ok": true,
+    "detail": "74"
+   },
+   {
+    "name": "meta for item-15 is 50 to 170 characters",
+    "ok": true,
+    "detail": "66"
+   },
+   {
+    "name": "structured data parses and carries the real price",
+    "ok": true,
+    "detail": "<script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \""
+   },
+   {
+    "name": "canonical drops tracking parameters",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "a clean description is accepted",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "description with invented number is rejected",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "description with unbacked claim is rejected",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "description with html is rejected",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "description with too short is rejected",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "description with off topic is rejected",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "drafts are created for the planted defects",
+    "ok": true,
+    "detail": "10 drafts"
+   },
+   {
+    "name": "descriptions wait for the AI and say so",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "nothing is applied or approved by ConvertIQ itself",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "a draft cannot be marked applied before approval",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "a draft cannot be verified before it is applied",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "owner applies the title: verified",
+    "ok": true,
+    "detail": "expected verified, got verified"
+   },
+   {
+    "name": "owner applies the meta description: verified",
+    "ok": true,
+    "detail": "expected verified, got verified"
+   },
+   {
+    "name": "owner applies the heading: verified",
+    "ok": true,
+    "detail": "expected verified, got verified"
+   },
+   {
+    "name": "owner applies the canonical: verified",
+    "ok": true,
+    "detail": "expected verified, got verified"
+   },
+   {
+    "name": "owner pastes the structured data: verified",
+    "ok": true,
+    "detail": "expected verified, got verified"
+   },
+   {
+    "name": "marked applied but the store never changed: not_found",
+    "ok": true,
+    "detail": "expected not_found, got not_found"
+   },
+   {
+    "name": "the change is later lost: regressed",
+    "ok": true,
+    "detail": "regressed"
+   },
+   {
+    "name": "history shows verified then regressed",
+    "ok": true,
+    "detail": "['verified', 'regressed']"
+   },
+   {
+    "name": "a page that errors gives unreachable and no conclusion",
+    "ok": true,
+    "detail": "unreachable"
+   },
+   {
+    "name": "a page on another domain is never fetched",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "approved fixes export as CSV",
+    "ok": true,
+    "detail": "page,field,current,new_value,where_to_ch"
    }
   ]
  }
