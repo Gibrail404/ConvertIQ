@@ -11,6 +11,7 @@ import logging
 import os
 import random
 import threading
+import time
 import uuid
 from typing import Any, Callable
 
@@ -106,6 +107,18 @@ class Worker:
         self.sm, self.handlers = sm, handlers
         self.id = worker_id or f"w-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         self.wake = threading.Event()
+        self.tickers: list[Callable[[], Any]] = []         # small periodic jobs (the scheduler); their state lives in the database
+        self._last_tick = 0.0
+
+    def tick(self, every: float = 30.0) -> None:
+        if time.monotonic() - self._last_tick < every:
+            return
+        self._last_tick = time.monotonic()
+        for t in self.tickers:
+            try:
+                t()
+            except Exception:
+                log.exception("ticker failed")
 
     def run_once(self) -> bool:
         """Run one due job. Returns False when there was nothing to do."""
@@ -137,6 +150,7 @@ class Worker:
     def loop(self, stop: threading.Event, idle: float = 2.0) -> None:
         while not stop.is_set():
             try:
+                self.tick()
                 if not self.run_once():
                     self.wake.wait(idle)
                     self.wake.clear()

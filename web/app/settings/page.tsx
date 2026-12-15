@@ -23,6 +23,9 @@ export default function Settings() {
       usage.reload();
     } catch (err) { setCheckMsg({ ok: false, text: (err as Error).message }); } finally { setBusy(false); }
   }
+  const brand = useApi<{ text: string }>(session.token, "/v1/brand-guidelines");
+  const [voice, setVoice] = useState<string | null>(null), [voiceMsg, setVoiceMsg] = useState("");
+  async function saveVoice() { try { await call(session.token, "/v1/brand-guidelines", { method: "PUT", body: { text: voice ?? brand.data?.text ?? "" } }); setVoiceMsg("Saved. New product descriptions follow it."); brand.reload(); } catch (err) { setVoiceMsg((err as Error).message); } }
   const u = usage.data;
   const status = !u ? "…" : u.state === "no_key" ? "No key. The AI agent is off, so suggestions come from the built-in checks" : u.state === "ok" ? "Active" : u.state === "limited" ? `Rate limited by Google. Retry after ${fmtWhen(u.retry_at)}` : u.state === "quota" ? `Daily quota used. Google resets it ${fmtWhen(u.retry_at)}` : "Google rejected the key. Replace it below";
   const meta = useApi<{ version: string; llm_configured: boolean }>(session.token, "/v1/meta");
@@ -30,6 +33,10 @@ export default function Settings() {
     <>
       <PageHeader title="Settings" lede="Your account and how ConvertIQ is connected." />
       <Card title="Account"><ul className="plain"><li><b>Name</b> {session.name}</li><li><b>Email</b> {session.email}</li></ul><div className="row"><button className="btn" type="button" onClick={signOut}>Sign out</button></div></Card>
+      <Card title="Brand guidelines" hint="A few lines about your voice. They are given to the AI that drafts product descriptions. Every check still applies: no invented facts, numbers or claims.">
+        <textarea aria-label="Brand guidelines" rows={4} maxLength={1200} style={{ width: "100%" }} value={voice ?? brand.data?.text ?? ""} onChange={(e) => setVoice(e.target.value)} placeholder="Warm and plain. Short sentences. No exclamation marks." />
+        <div className="row"><button type="button" className="btn primary" onClick={saveVoice}>Save</button>{voiceMsg && <span className="muted" role="status">{voiceMsg}</span>}</div>
+      </Card>
       <Card title="Gemini API key" hint="The AI agent that writes your recommendations runs on your own key from Google AI Studio. Without a key it stays off and the built-in checks are used.">
         <dl className="keyfacts">
           <div><dt>Status</dt><dd className={`st-${u?.state ?? "none"}`}>{status}</dd></div>

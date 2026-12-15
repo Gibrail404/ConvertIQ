@@ -394,3 +394,61 @@ class Verification(Base):
     result: Mapped[str] = mapped_column(String(12))                  # verified | not_found | regressed | unreachable
     evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
+class Schedule(Base):
+    """Re-read a store on a timetable. The next time is stored here, so a restarted worker carries on without losing it."""
+    __tablename__ = "schedules"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), unique=True)
+    interval_hours: Mapped[int] = mapped_column(Integer, default=168)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    next_run: Mapped[dt.datetime] = mapped_column(DateTime, default=now, index=True)
+    last_run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
+class Alert(Base):
+    """Something a person should look at, found by comparing two reads. Shown in the app; no email is sent unless a mail provider is configured."""
+    __tablename__ = "alerts"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(160))                       # one alert per store and key: re-running the same comparison adds nothing
+    kind: Mapped[str] = mapped_column(String(24))                        # score_drop | new_findings | fix_regressed | catalog_shrunk | competitor_change | crawl_problem
+    severity: Mapped[str] = mapped_column(String(8), default="medium")
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    run_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    __table_args__ = (UniqueConstraint("store_id", "key", name="uq_alert_key"),)
+
+
+class Competitor(Base):
+    """A public store the owner chose to compare against. Only public catalog facts are read, politely, honouring robots.txt."""
+    __tablename__ = "competitors"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(500))
+    host: Mapped[str] = mapped_column(String(255))
+    consented_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    __table_args__ = (UniqueConstraint("store_id", "host", name="uq_competitor_host"),)
+
+
+class CompetitorSnapshot(Base):
+    __tablename__ = "competitor_snapshots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    competitor_id: Mapped[str] = mapped_column(ForeignKey("competitors.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(12), default="done")      # done | blocked | failed
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
+class BrandGuidelines(Base):
+    """A user's brand voice notes. Passed to the fix writer as data; every checked rule still applies."""
+    __tablename__ = "brand_guidelines"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    updated: Mapped[dt.datetime] = mapped_column(DateTime, default=now)

@@ -17,6 +17,7 @@ Conversion intelligence and experimentation for online stores. Paste any store l
 6. **Preview before you approve.** Each suggested change opens in a Before and After view of the real page, with the changed part highlighted and a button that jumps to it. A preview is offered only when the agent's target element was found on the live page, and the card shows the element's real text before and after. Where there is no verified change, the suggestion stays without a preview, or is marked as an example placement that is never copied into a live test.
 7. **Many stores, one place.** The dashboard can be filtered per store, and Recommendations and Experiments have a brand filter.
 8. **Human in the loop.** Suggested tests from the audit need an approval, and a test changes nothing on the store until it is started.
+9. **Growth opportunities (Phases 4 to 6).** Findings are grouped into ranked opportunities by a published formula (severity x breadth x confidence / effort); impact is labelled observed, estimated (assumptions listed) or measured (an A/B verdict). The AI explains an opportunity, and its text is checked in code against the evidence before it is shown. Fix drafts (titles, meta descriptions, headings, canonicals, product structured data, AI-written descriptions under strict checks) are for a person to edit, approve and apply: ConvertIQ never changes a store. It then re-reads the page to verify, and a scheduled read raises in-app alerts when scores drop, the catalog shrinks, pages go noindex, or an applied fix is undone. Competitors can be compared on public catalog facts after the owner confirms consent. See docs/MASTER_PLAN.md and docs/adr/.
 
 ## Live
 - Web app (Vercel): https://convert-iq-six.vercel.app
@@ -68,6 +69,8 @@ So 8 of 11 stores gave a full audit, 2 gave a site-only result with the score wi
 - **Not measured:** the quality or business impact of a real model's recommendations, which needs a live model and human judgement.
 
 ## Honest limits
+- Scheduled reads and alerts need a running worker (embedded thread or `python -m convertiq.worker`). Alerts are shown in the app only; no email is sent. Rules, similarity and alert thresholds are tuned on planted and fixture stores, not measured on many real stores.
+- Competitor comparison covers public catalog numbers only (product count, median price, share in stock) and is a rough guide.
 - The audit reads public pages. It has no traffic or sales data and cannot say what an issue costs. The snippet provides that.
 - Sites that block automated visitors or render products only with JavaScript give a thinner audit, and the result says what could not be read.
 - A/B tests need real traffic. With little traffic the referee reports "keep running" instead of a winner, and it will not call a result early.

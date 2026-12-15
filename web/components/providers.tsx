@@ -58,6 +58,7 @@ function Welcome({ onSave }: { onSave: (s: Session) => void }) {
 const NAV: [string, string, string, string][] = [
   ["/dashboard", "Dashboard", "Numbers at a glance", ICONS.grid],
   ["/stores", "Stores", "Add a store, run an audit", ICONS.store],
+  ["/portfolio", "All stores", "Scores and alerts side by side", ICONS.grid],
   ["/experiments", "Experiments", "A/B tests and verdicts", ICONS.flask],
   ["/recommendations", "Recommendations", "Suggested tests to approve", ICONS.bulb],
   ["/settings", "Settings", "Account and install help", ICONS.gear],

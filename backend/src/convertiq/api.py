@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import agent as agent_mod, crawl as crawl_mod, intel as intel_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
+from . import agent as agent_mod, crawl as crawl_mod, intel as intel_mod, monitor as monitor_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
@@ -537,7 +537,7 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         return (agent_mod.gemini_llm(key, sec.llm_model or cfg.gemini_model, on_call=calls.append), calls) if key else (None, calls)
 
     from types import SimpleNamespace
-    intel_mod.register(app, SimpleNamespace(llm_for=llm_for, record_calls=record_calls, db=db, current_user=current_user, own_store=own_store, readable_run=readable_run, limiter=limiter, SessionLocal=SessionLocal, submit=submit))
+    intel_mod.register(app, SimpleNamespace(llm_for=llm_for, record_calls=record_calls, db=db, current_user=current_user, own_store=own_store, readable_run=readable_run, limiter=limiter, SessionLocal=SessionLocal, submit=submit, exp_out=lambda s, ex: exp_out(s, ex)))
 
     # ---------- connectors (read only) ----------
     def run_connector(st: Store) -> dict[str, Any]:
@@ -818,7 +818,15 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
                 "audits": [{"store_id": st.id, "name": st.name or st.host, "platform": st.platform, "score": a.score if a else None, "top_issues": (a.result or {}).get("recommendations", [])[:3] if a else []} for st, a in audits]}
 
     worker.handlers["audit"] = lambda payload, ctx: do_audit(payload["store_id"], payload["audit_id"])
-    worker.handlers["crawl"] = crawl_mod.run_crawl
+    def crawl_and_watch(payload, ctx):
+        crawl_mod.run_crawl(payload, ctx)
+        try:
+            monitor_mod.after_crawl(SessionLocal, payload["run_id"], delay=cfg.crawl_delay)
+        except Exception:                                   # alerts are a bonus: a failure here never fails the read
+            logging.getLogger("convertiq.monitor").exception("after_crawl failed for %s", payload["run_id"])
+    worker.handlers["crawl"] = crawl_and_watch
+    worker.handlers["competitor"] = monitor_mod.read_competitor
+    worker.tickers.append(lambda: monitor_mod.tick(SessionLocal))
     if cfg.worker_mode == "embedded":
         app.state.worker_stop = queue_mod.start_embedded(worker)
     return app

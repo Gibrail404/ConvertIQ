@@ -114,3 +114,10 @@ export type OpportunityList = { view: string; counts: Record<string, number>; it
 export type VerificationT = { result: "verified" | "not_found" | "regressed" | "unreachable"; evidence: Record<string, unknown>; at: string };
 export type FixT = { id: string; opportunity_id: string | null; kind: string; field: string; entity_ref: string; rule_id: string; current: Record<string, unknown>; proposed: { text: string; where: string }; status: "draft" | "approved" | "applied" | "verified" | "failed" | "needs_ai" | "rejected"; source: "rules" | "ai" | "edited"; note: string; verifications?: VerificationT[] };
 export type FixList = { counts: Record<string, number>; items: FixT[] };
+
+// ---- monitoring, competitors, portfolio (Phase 6) ----
+export type ScheduleT = { enabled: boolean; interval_hours: number | null; next_run: string | null };
+export type AlertT = { id: string; kind: string; severity: "high" | "medium" | "low"; title: string; detail: string; read: boolean; created: string };
+export type AlertList = { unread: number; delivery: string; items: AlertT[] };
+export type CompetitorT = { id: string; host: string; last_status: string; last_read: string | null; note: string | null; stats: Record<string, number | null> | null; comparison?: { metric: string; label: string; yours: number | null; theirs: number | null }[]; caveat?: string };
+export type PortfolioT = { stores: { id: string; name: string; host: string; platform: string; last_read: string | null; scores: Record<string, number | null>; open_opportunities: number; top_opportunity: string | null; unread_alerts: number }[] };

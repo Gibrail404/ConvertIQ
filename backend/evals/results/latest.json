@@ -488,8 +488,8 @@
   "speed": {
    "products": 50000,
    "index_build_s": 0.04,
-   "search_p50_ms": 1.7,
-   "search_p95_ms": 1.83
+   "search_p50_ms": 1.67,
+   "search_p95_ms": 1.78
   }
  },
  "diagnose": {
@@ -763,6 +763,88 @@
     "name": "approved fixes export as CSV",
     "ok": true,
     "detail": "page,field,current,new_value,where_to_ch"
+   }
+  ]
+ },
+ "monitor": {
+  "scenarios": 15,
+  "passed": 15,
+  "pass_rate": 1.0,
+  "rows": [
+   {
+    "name": "an unchanged store raises no alert on the second read",
+    "ok": true,
+    "detail": "started 1, alerts 0"
+   },
+   {
+    "name": "a schedule is saved with its next time",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "a bad interval is refused",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "a due schedule is not started twice in the same slot",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "the next slot starts exactly one read",
+    "ok": true,
+    "detail": "1"
+   },
+   {
+    "name": "the first worker holds the job and then disappears",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "a restarted worker reclaims the abandoned scheduled read and finishes it",
+    "ok": true,
+    "detail": "job done, run done"
+   },
+   {
+    "name": "the regression fires alerts for the score drop",
+    "ok": true,
+    "detail": "[('catalog_shrunk', ''), ('new_findings', ''), ('score_drop', 'catalog'), ('score_drop', 'overall'), ('score_drop', 'seo"
+   },
+   {
+    "name": "the regression fires an alert for the shrunk catalog",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "the regression fires an alert for pages set to noindex",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "alerts say they are shown in the app only",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "running the comparison again adds no duplicates",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "an alert can be marked read",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "another account cannot read these alerts",
+    "ok": true,
+    "detail": ""
+   },
+   {
+    "name": "the portfolio shows the store with its unread alerts",
+    "ok": true,
+    "detail": ""
    }
   ]
  }

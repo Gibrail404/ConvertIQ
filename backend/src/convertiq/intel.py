@@ -4,11 +4,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from fastapi import Depends, HTTPException
+from fastapi import BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 
-from . import fixes as fix_mod, verify as verify_mod, analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
-from .db import Fix, Verification, ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
+from . import monitor as monitor_mod, fixes as fix_mod, verify as verify_mod, analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
+from .referee import pct as referee_pct
+from .db import Alert, BrandGuidelines, Competitor, CompetitorSnapshot, Schedule, Store, Fix, Verification, ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
 
 SEO_CATEGORIES = [
     ("Titles", ["seo.missing_title", "seo.title_length", "seo.duplicate_title"]),
@@ -319,6 +320,8 @@ def register(app, ctx: SimpleNamespace) -> None:
         sigs = {x.url: x for x in s.scalars(select(PageSignal).where(PageSignal.run_id == run.id))}
         existing = {(f.kind, f.entity_ref) for f in s.scalars(select(Fix).where(Fix.store_id == st.id, Fix.status.in_(["draft", "approved", "applied", "verified", "needs_ai"])))}
         llm, calls = ctx.llm_for(s, user.id)
+        bg_row = s.get(BrandGuidelines, user.id)
+        guidelines = bg_row.text if bg_row else ""
         limit = min(int((body or {}).get("limit", 25)), 50)
         ai_budget, made, skipped = 5, [], {"no_product_data": 0, "already_drafted": 0, "ai_limit": 0}
         for f in findings:
@@ -357,7 +360,7 @@ def register(app, ctx: SimpleNamespace) -> None:
                     skipped["ai_limit"] += 1
                     continue
                 ai_budget -= 1 if llm else 0
-                text, problems = fix_mod.gen_description(pd, llm)
+                text, problems = fix_mod.gen_description(pd, llm, guidelines)
                 if text is None:
                     status, text, note, source = "needs_ai", "", " ".join(problems), "rules"
                 else:
@@ -446,3 +449,184 @@ def register(app, ctx: SimpleNamespace) -> None:
         out = verify_mod.verify_fix(ctx.SessionLocal, fid)
         s.expire_all()
         return {**out, "fix": fix_out(_fix(s, st, fid))}
+
+
+    # ---------- monitoring: schedules, alerts ----------
+    def sched_out(sc: Schedule | None) -> dict[str, Any]:
+        if not sc:
+            return {"enabled": False, "interval_hours": None, "next_run": None}
+        return {"enabled": sc.enabled, "interval_hours": sc.interval_hours, "next_run": sc.next_run.isoformat(), "last_run_id": sc.last_run_id}
+
+    @app.get("/v1/stores/{store_id}/schedule")
+    def get_schedule(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        return sched_out(s.scalar(select(Schedule).where(Schedule.store_id == st.id)))
+
+    @app.put("/v1/stores/{store_id}/schedule")
+    def put_schedule(store_id: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        """Read this store again every 24 hours or every week. The first read starts at the next worker check (within a minute)."""
+        st = own_store(store_id, user, s)
+        hours = body.get("interval_hours")
+        enabled = bool(body.get("enabled", True))
+        if enabled and hours not in (24, 168):
+            raise HTTPException(422, "interval_hours must be 24 (daily) or 168 (weekly).")
+        sc = s.scalar(select(Schedule).where(Schedule.store_id == st.id))
+        if sc is None:
+            sc = Schedule(id=new_id("sc"), store_id=st.id, interval_hours=hours or 168, enabled=enabled, next_run=now())
+            s.add(sc)
+        else:
+            sc.enabled = enabled
+            if hours in (24, 168) and hours != sc.interval_hours:
+                sc.interval_hours = hours
+        s.commit()
+        return sched_out(sc)
+
+    def alert_out(a: Alert) -> dict[str, Any]:
+        return {"id": a.id, "store_id": a.store_id, "kind": a.kind, "severity": a.severity, "title": a.title, "detail": a.detail, "evidence": a.evidence, "read": a.read, "created": a.created.isoformat()}
+
+    @app.get("/v1/alerts")
+    def list_alerts(store_id: str | None = None, unread: bool = False, s=Depends(db), user: User = Depends(current_user)):
+        ids = [x.id for x in s.scalars(select(Store).where(Store.user_id == user.id))]
+        if store_id:
+            own_store(store_id, user, s)
+            ids = [store_id]
+        q = select(Alert).where(Alert.store_id.in_(ids))
+        if unread:
+            q = q.where(Alert.read.is_(False))
+        rows = list(s.scalars(q.order_by(Alert.created.desc()).limit(100)))
+        return {"unread": sum(1 for a in rows if not a.read), "delivery": "in_app", "items": [alert_out(a) for a in rows]}
+
+    @app.post("/v1/alerts/{alert_id}/read")
+    def read_alert(alert_id: str, s=Depends(db), user: User = Depends(current_user)):
+        a = s.get(Alert, alert_id)
+        if not a:
+            raise HTTPException(404, "Not found.")
+        own_store(a.store_id, user, s)
+        a.read = True
+        s.commit()
+        return alert_out(a)
+
+    # ---------- competitors (public catalog facts, chosen and consented by the owner) ----------
+    def comp_out(s, c: Competitor, mine: dict[str, Any] | None) -> dict[str, Any]:
+        snaps = list(s.scalars(select(CompetitorSnapshot).where(CompetitorSnapshot.competitor_id == c.id).order_by(CompetitorSnapshot.id.desc()).limit(10)))
+        last = next((x for x in snaps if x.status == "done"), None)
+        d: dict[str, Any] = {"id": c.id, "url": c.url, "host": c.host, "consented_at": c.consented_at.isoformat(), "last_status": snaps[0].status if snaps else "pending", "last_read": snaps[0].created.isoformat() if snaps else None,
+                             "stats": last.stats if last else None, "note": snaps[0].stats.get("note") if snaps and snaps[0].status != "done" else None, "history": [{"at": x.created.isoformat(), **{k: x.stats.get(k) for k in ("products", "price_median")}} for x in reversed(snaps) if x.status == "done"]}
+        if last and mine:
+            d["comparison"] = [{"metric": m, "label": lab, "yours": mine.get(m), "theirs": last.stats.get(m)} for m, lab in (("products", "Products"), ("price_median", "Median price"), ("in_stock_share", "Share in stock"))]
+            d["caveat"] = "Public catalog facts only. Different currencies, catalog sizes and how each store lists products make these numbers rough guides, not a ranking."
+        return d
+
+    @app.post("/v1/stores/{store_id}/competitors", status_code=201)
+    def add_competitor(store_id: str, body: dict[str, Any], bg: BackgroundTasks, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        if body.get("consent") is not True:
+            raise HTTPException(422, "Confirm that this is a public store and that you are allowed to compare its public prices and catalog.")
+        from .safefetch import check_url, normalise_store_url
+        try:
+            url = check_url(normalise_store_url(str(body.get("url", ""))))
+        except Exception as e:
+            raise HTTPException(422, "That does not look like a public store address.") from e
+        from urllib.parse import urlparse
+        host = urlparse(url).netloc.lower().removeprefix("www.")
+        if host == st.host.lower().removeprefix("www."):
+            raise HTTPException(422, "That is your own store.")
+        if s.scalar(select(func.count()).select_from(Competitor).where(Competitor.store_id == st.id)) >= 5:
+            raise HTTPException(409, "You can compare against up to 5 stores.")
+        if s.scalar(select(Competitor.id).where(Competitor.store_id == st.id, Competitor.host == host)):
+            raise HTTPException(409, "Already added.")
+        c = Competitor(id=new_id("cp"), store_id=st.id, url=url, host=host)
+        s.add(c)
+        s.commit()
+        ctx.submit(bg, "competitor", {"competitor_id": c.id}, f"competitor:{c.id}:first")
+        return comp_out(s, c, None)
+
+    def my_numbers(s, st) -> dict[str, Any] | None:
+        run = readable_run(s, st.id)
+        if not run:
+            return None
+        prods = list(s.scalars(select(StoreProduct).where(StoreProduct.run_id == run.id)))
+        return monitor_mod.stats_of(prods)
+
+    @app.get("/v1/stores/{store_id}/competitors")
+    def list_competitors(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        mine = my_numbers(s, st)
+        return {"yours": mine, "items": [comp_out(s, c, mine) for c in s.scalars(select(Competitor).where(Competitor.store_id == st.id).order_by(Competitor.created))]}
+
+    @app.post("/v1/stores/{store_id}/competitors/{cid}/refresh", status_code=202)
+    def refresh_competitor(store_id: str, cid: str, bg: BackgroundTasks, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        c = s.get(Competitor, cid)
+        if not c or c.store_id != st.id:
+            raise HTTPException(404, "Not found.")
+        if not ctx.limiter.allow("competitor:" + user.id, 20, 3600):
+            raise HTTPException(429, "Too many reads this hour. Try again later.")
+        import time as _t
+        ctx.submit(bg, "competitor", {"competitor_id": c.id}, f"competitor:{c.id}:{int(_t.time())}")
+        return {"queued": True}
+
+    @app.delete("/v1/stores/{store_id}/competitors/{cid}", status_code=204)
+    def delete_competitor(store_id: str, cid: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        c = s.get(Competitor, cid)
+        if not c or c.store_id != st.id:
+            raise HTTPException(404, "Not found.")
+        s.execute(CompetitorSnapshot.__table__.delete().where(CompetitorSnapshot.competitor_id == cid))
+        s.delete(c)
+        s.commit()
+
+    # ---------- all stores side by side ----------
+    @app.get("/v1/portfolio")
+    def portfolio(s=Depends(db), user: User = Depends(current_user)):
+        rows = []
+        for st in s.scalars(select(Store).where(Store.user_id == user.id).order_by(Store.created.desc())):
+            run = readable_run(s, st.id)
+            scores = {m: sc for m, sc in s.execute(select(ScoreSnapshot.module, ScoreSnapshot.score).where(ScoreSnapshot.run_id == run.id)).all()} if run else {}
+            ops = list(s.scalars(select(Opportunity).where(Opportunity.store_id == st.id, Opportunity.status == "open").order_by(Opportunity.priority.desc())))
+            rows.append({"id": st.id, "name": st.name or st.host, "host": st.host, "platform": st.platform, "last_read": run.finished.isoformat() if run and run.finished else None, "scores": scores,
+                         "open_opportunities": len(ops), "top_opportunity": ops[0].title if ops else None, "unread_alerts": s.scalar(select(func.count()).select_from(Alert).where(Alert.store_id == st.id, Alert.read.is_(False))) or 0})
+        return {"stores": rows}
+
+    # ---------- brand guidelines ----------
+    @app.get("/v1/brand-guidelines")
+    def get_guidelines(s=Depends(db), user: User = Depends(current_user)):
+        g = s.get(BrandGuidelines, user.id)
+        return {"text": g.text if g else ""}
+
+    @app.put("/v1/brand-guidelines")
+    def put_guidelines(body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        text = str(body.get("text", "")).strip()
+        if len(text) > 1200:
+            raise HTTPException(422, "Keep brand guidelines under 1200 characters.")
+        g = s.get(BrandGuidelines, user.id)
+        if g is None:
+            s.add(BrandGuidelines(user_id=user.id, text=text))
+        else:
+            g.text, g.updated = text, now()
+        s.commit()
+        return {"text": text}
+
+    # ---------- opportunity to experiment, and back to measured impact ----------
+    @app.post("/v1/stores/{store_id}/opportunities/{oid}/experiment")
+    def link_experiment(store_id: str, oid: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        """Link an A/B experiment to an opportunity. When the experiment's verdict is ship, the impact becomes measured, with the experiment's own numbers."""
+        from .db import Experiment
+        st = own_store(store_id, user, s)
+        o = _op(s, st, oid)
+        ex = s.get(Experiment, str(body.get("experiment_id", "")))
+        if not ex or ex.store_id != st.id:
+            raise HTTPException(404, "Experiment not found on this store.")
+        o.experiment_id = ex.id
+        out = ctx.exp_out(s, ex)
+        v = out.get("verdict")
+        if v and v["decision"] == "ship" and v["numbers_verified"]:
+            f = v["facts"]
+            o.impact_kind = "measured"
+            o.impact_label = (f"Measured in an A/B test: {referee_pct(f['rate_control'])} to {referee_pct(f['rate_variant'])} {ex.primary_event.replace('_', ' ')} rate "
+                              f"(difference {referee_pct(f['abs_diff'])}, 95% interval {referee_pct(f['ci_low'])} to {referee_pct(f['ci_high'])}).")
+            o.assumptions = []
+        s.commit()
+        d = op_out(o)
+        d["experiment"] = {"id": ex.id, "name": ex.name, "status": ex.status, "decision": v["decision"] if v else None, "text": v["text"] if v else "No visitors yet."}
+        return d
