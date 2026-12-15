@@ -14,7 +14,7 @@ import threading
 import uuid
 from typing import Any, Callable
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .db import Job, new_id, now
@@ -53,8 +53,13 @@ def claim(s, worker_id: str, lease: int = LEASE_SECONDS) -> Job | None:
         job.status, job.last_error, job.finished = "dead", "Worker stopped answering on every attempt.", t
         s.commit()
         return None
-    job.status, job.locked_by, job.locked_at, job.attempts = "running", worker_id, t, job.attempts + 1
+    # Compare-and-set: only one worker's UPDATE can match the row as we read it, so even without row locks (SQLite) a job is never taken twice.
+    won = s.execute(update(Job).where(Job.id == job.id, Job.status == job.status, Job.attempts == job.attempts, Job.locked_at.is_(None) if job.locked_at is None else Job.locked_at == job.locked_at)
+                    .values(status="running", locked_by=worker_id, locked_at=t, attempts=job.attempts + 1)).rowcount
     s.commit()
+    if won != 1:
+        return None
+    s.refresh(job)
     return job
 
 

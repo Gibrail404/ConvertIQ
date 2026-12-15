@@ -28,6 +28,7 @@ class Settings:
     allow_private_fetch: bool = field(default_factory=lambda: os.getenv("CONVERTIQ_ALLOW_PRIVATE_FETCH", "") == "1")   # tests and local dev only
     worker_mode: str = field(default_factory=lambda: os.getenv("CONVERTIQ_WORKER", "embedded"))      # inline (tests) | embedded (thread in the API) | off (a separate worker service)
     crawl_delay: float = field(default_factory=lambda: float(os.getenv("CONVERTIQ_CRAWL_DELAY", "0.25")))      # seconds between two requests to the same store
+    redis_url: str = field(default_factory=lambda: os.getenv("CONVERTIQ_REDIS_URL", os.getenv("REDIS_URL", "")))      # optional: shared rate limits and live traces across API replicas
     session_days: int = 14
 
 

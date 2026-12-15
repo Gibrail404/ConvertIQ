@@ -4,9 +4,8 @@ import logging
 import datetime as dt
 import re
 import secrets
-import threading
 import time
-from collections import defaultdict, deque
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import agent as agent_mod, crawl as crawl_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
+from . import agent as agent_mod, crawl as crawl_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
@@ -26,27 +25,6 @@ from .safefetch import FetchError
 PUBLIC_PREFIXES = ("/v1/collect", "/v1/assign", "/v1/snippet.js")
 EVENT_TYPES = {"pageview", "product_view", "add_to_cart", "begin_checkout", "purchase", "exposure", "custom"}
 SNIPPET = (Path(__file__).parent / "snippet.js").read_text()
-
-
-class Limiter:
-    """Small in-memory sliding-window limiter. One instance per process, which is fine for a single Railway service."""
-
-    def __init__(self):
-        self.hits: dict[str, deque[float]] = defaultdict(deque)
-        self.lock = threading.Lock()
-
-    def allow(self, key: str, limit: int, window: float) -> bool:
-        t = time.monotonic()
-        with self.lock:
-            q = self.hits[key]
-            while q and q[0] < t - window:
-                q.popleft()
-            if len(q) >= limit:
-                return False
-            q.append(t)
-            if len(self.hits) > 20000:
-                self.hits.clear()
-            return True
 
 
 class SignupIn(BaseModel):
@@ -86,11 +64,11 @@ class KeyBody(BaseModel):
     model: str = Field(default="", max_length=80)
 
 
-def create_app() -> FastAPI:
+def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
     cfg = get_settings()
     engine = make_engine(cfg.database_url)
     SessionLocal = make_sessionmaker(engine)
-    limiter = Limiter()
+    limiter = shared or shared_mod.Shared.from_url(cfg.redis_url)
     worker = queue_mod.Worker(SessionLocal, {})
     app = FastAPI(title="ConvertIQ API", version="0.2.0")
 
@@ -148,6 +126,16 @@ def create_app() -> FastAPI:
     @app.get("/health")
     def health():
         return {"ok": True}
+
+    @app.get("/ready")
+    def ready():
+        """Readiness for a load balancer: can this replica reach the database? Redis trouble is reported but does not remove the replica, since the API still works without it."""
+        try:
+            with SessionLocal() as qs:
+                qs.execute(select(1))
+        except Exception:
+            return JSONResponse({"ready": False, "database": "down"}, status_code=503)
+        return {"ready": True, "database": "up", "shared_state": limiter.backend, "degraded": not limiter.ping(), "worker": cfg.worker_mode}
 
     @app.get("/v1/usage")
     def usage(s=Depends(db), user: User = Depends(current_user)):
@@ -250,7 +238,7 @@ def create_app() -> FastAPI:
 
     app.state.llm_override = None
     app.state.worker = worker
-    app.state.live_traces = {}            # audit id -> the step list of an audit that is running right now (single process; finished traces live in the audit result)
+    app.state.shared = limiter            # rate limits and live traces: Redis when configured, so replicas agree
     app.state.key_check = None            # tests replace these; by default a key is checked against Google itself
     app.state.live_check = None
 
@@ -296,8 +284,8 @@ def create_app() -> FastAPI:
         s = SessionLocal()
         try:
             st, a = s.get(Store, store_id), s.get(Audit, audit_id)
-            tr = agent_mod.Trace()
-            app.state.live_traces[audit_id] = tr.steps
+            limiter.trace_start(audit_id)
+            tr = agent_mod.Trace(sink=lambda step: limiter.trace_add(audit_id, step))
             try:
                 res = run_audit(st.url, progress=tr.add)
                 a.result, a.score, a.status = res, res["score"], "done"
@@ -339,7 +327,7 @@ def create_app() -> FastAPI:
                 a.status, a.error = "failed", "The audit hit an unexpected problem. Try again, or try another page of the store."
             s.commit()
         finally:
-            app.state.live_traces.pop(audit_id, None)
+            limiter.trace_end(audit_id)
             s.close()
 
     def submit(bg: BackgroundTasks, kind: str, payload: dict[str, Any], key: str) -> None:
@@ -416,7 +404,7 @@ def create_app() -> FastAPI:
         a = s.scalar(select(Audit).where(Audit.store_id == st.id).order_by(Audit.created.desc()).limit(1))
         if not a:
             raise HTTPException(404, "No audit yet.")
-        live = app.state.live_traces.get(a.id)
+        live = limiter.trace_get(a.id)
         if live is not None:
             return {"audit_id": a.id, "running": True, "steps": list(live)}
         return {"audit_id": a.id, "running": a.status == "running", "steps": ((a.result or {}).get("agent") or {}).get("trace", [])}
