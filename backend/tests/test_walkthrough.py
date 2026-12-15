@@ -1,0 +1,130 @@
+"""The voice walkthrough: built by code, cheap by design, honest about every number. No test here touches the network except the local fixture store."""
+import datetime as dt
+import json
+
+import pytest
+
+from convertiq import referee, walkthrough as wt
+from convertiq.db import Walkthrough, now
+from evals import planted
+from evals.catalog_fixtures import serve_dynamic
+
+
+@pytest.fixture()
+def scanned(client, user):
+    url, stop = serve_dynamic(planted.handler)
+    try:
+        sid = client.post("/v1/stores", json={"url": url}, headers=user).json()["id"]
+        client.post(f"/v1/stores/{sid}/crawl", headers=user)
+        yield sid
+    finally:
+        stop()
+
+
+class Counting:
+    """A fake model that counts calls and returns whatever it was given."""
+    def __init__(self, lines=None, raw=None):
+        self.calls, self.lines, self.raw = 0, lines, raw
+
+    def __call__(self, contents, tools, system):
+        self.calls += 1
+        brief = json.loads(contents[0]["parts"][0]["text"])
+        lines = self.lines(brief) if callable(self.lines) else (self.lines if self.lines is not None else [b["line"] for b in brief])
+        text = self.raw if self.raw is not None else json.dumps({"lines": lines})
+        return {"candidates": [{"content": {"parts": [{"text": text}]}}], "usageMetadata": {"promptTokenCount": 120, "candidatesTokenCount": 60, "totalTokenCount": 180}}
+
+
+def test_default_tour_uses_no_model_and_every_number_is_ours(client, user, scanned):
+    m = Counting()
+    client.app.state.llm_override = m
+    r = client.post(f"/v1/stores/{scanned}/walkthrough", headers=user)
+    assert r.status_code == 200, r.text
+    w = r.json()
+    assert m.calls == 0 and w["polished"] is False and w["ai"] == {}
+    assert 2 <= len(w["steps"]) <= wt.MAX_STEPS and w["steps"][0]["key"] == "opening"
+    for st in w["steps"]:
+        ok, bad = referee.guard(st["say"], st["facts"])
+        assert ok, (st["say"], bad)
+        assert not wt.OUTCOME.search(st["say"]) and len(st["say"]) <= wt.MAX_LINE
+    assert w["estimate_polish"]["calls"] == 1 and w["estimate_polish"]["output_tokens"] <= wt.MAX_OUTPUT_TOKENS
+
+
+def test_same_scan_returns_the_stored_tour(client, user, scanned):
+    a = client.post(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
+    b = client.post(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
+    assert a["id"] == b["id"]
+
+
+def test_polish_is_one_call_for_all_steps_and_never_repeats(client, user, scanned):
+    m = Counting(lines=lambda brief: [b["line"].replace("Your", "Here, your") for b in brief])
+    client.app.state.llm_override = m
+    first = client.post(f"/v1/stores/{scanned}/walkthrough?polish=true", headers=user).json()
+    assert m.calls == 1
+    got = client.get(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
+    assert got["polished"] is True and got["ai"]["calls"] == 1 and got["ai"]["accepted"] >= 1 and got["ai"]["prompt_tokens"] == 120
+    client.post(f"/v1/stores/{scanned}/walkthrough?polish=true", headers=user)
+    assert m.calls == 1 and first["id"] == got["id"]
+
+
+def test_bad_wording_keeps_the_template_line(client, user, scanned):
+    m = Counting(lines=lambda brief: [b["line"] + " This will increase your sales by 40 percent." for b in brief])
+    client.app.state.llm_override = m
+    client.post(f"/v1/stores/{scanned}/walkthrough?polish=true", headers=user)
+    got = client.get(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
+    assert got["ai"]["accepted"] == 0 and all(s["say"] == s["template"] for s in got["steps"])
+
+
+def test_malformed_model_reply_changes_nothing():
+    steps = wt.build_script("https://x.test", 40, 10, [{"id": "o1", "key": "prices", "title": "t", "affected": 3, "of_total": 10, "priority": 9, "evidence": {}}])
+    for raw in ("not json", json.dumps({"lines": ["only one"]})):
+        out, info = wt.polish(steps, Counting(raw=raw))
+        assert out == steps and info["calls"] == 1 and info["accepted"] == 0
+
+
+def test_tracked_opening_needs_real_traffic():
+    assert wt.tracked_line({"visitors": 50, "carts": 5}, {"visitors": 900, "carts": 90}, 14) is None
+    t = wt.tracked_line({"visitors": 1000, "carts": 43}, {"visitors": 1000, "carts": 61}, 14)
+    assert t and t["rate_now"] == 4.3 and t["rate_before"] == 6.1 and "fell from 6.1 to 4.3" in t["line"]
+    s = wt.build_script("https://x.test", 40, 10, [], t)[0]
+    assert referee.guard(s["say"], s["facts"])[0]
+    plain = wt.build_script("https://x.test", 40, 10, [], None)[0]
+    assert "not from your sales numbers" in plain["say"]
+
+
+def test_audio_needs_a_key_then_is_cached_by_text(client, user, scanned):
+    client.app.state.llm_override = Counting()
+    client.post(f"/v1/stores/{scanned}/walkthrough", headers=user)
+    assert client.post(f"/v1/stores/{scanned}/walkthrough/audio", json={"n": 0}, headers=user).status_code == 409
+    client.app.state.key_check = lambda k: (True, "")
+    assert client.put("/v1/settings/llm-key", json={"api_key": "k" * 30}, headers=user).status_code == 200
+    a = client.post(f"/v1/stores/{scanned}/walkthrough/audio", json={"n": 0}, headers=user)
+    b = client.post(f"/v1/stores/{scanned}/walkthrough/audio", json={"n": 0}, headers=user)
+    assert a.status_code == 200 and a.content[:4] == b"RIFF" and a.headers["x-cache"] == "miss" and b.headers["x-cache"] == "hit" and a.content == b.content
+
+
+def test_share_link_shows_words_only_and_expires(client, user, scanned):
+    client.post(f"/v1/stores/{scanned}/walkthrough", headers=user)
+    tok = client.post(f"/v1/stores/{scanned}/walkthrough/share", headers=user).json()["token"]
+    v = client.get(f"/v1/share/walkthrough/{tok}")          # no login
+    assert v.status_code == 200 and v.json()["steps"]
+    assert all("facts" not in s and "fix" not in s and "evidence" not in s for s in v.json()["steps"])
+    with client.app.state.worker.sm() as s:
+        w = s.query(Walkthrough).first()
+        w.share_expires = now() - dt.timedelta(minutes=1)
+        s.commit()
+    assert client.get(f"/v1/share/walkthrough/{tok}").status_code == 404
+    assert client.get("/v1/share/walkthrough/nope").status_code == 404
+
+
+def test_capture_without_a_browser_says_so_and_wireframe_is_used(client, user, scanned):
+    client.post(f"/v1/stores/{scanned}/walkthrough", headers=user)
+    r = client.post(f"/v1/stores/{scanned}/walkthrough/capture", headers=user).json()
+    assert r["available"] is False
+    w = client.get(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
+    assert w["capture_available"] is False and all(s["image"] is False for s in w["steps"])
+
+
+def test_owner_only(client, user, scanned):
+    other = client.post("/v1/auth/signup", json={"email": "b@example.com", "password": "password123", "name": "Bo"}).json()["token"]
+    h = {"Authorization": "Bearer " + other}
+    assert client.post(f"/v1/stores/{scanned}/walkthrough", headers=h).status_code in (403, 404)

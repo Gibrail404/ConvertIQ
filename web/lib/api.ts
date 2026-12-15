@@ -121,3 +121,7 @@ export type AlertT = { id: string; store_id: string; kind: string; severity: "hi
 export type AlertList = { unread: number; delivery: string; items: AlertT[] };
 export type CompetitorT = { id: string; host: string; last_status: string; last_read: string | null; note: string | null; stats: Record<string, number | null> | null; comparison?: { metric: string; label: string; yours: number | null; theirs: number | null }[]; caveat?: string };
 export type PortfolioT = { stores: { id: string; name: string; host: string; platform: string; last_read: string | null; scores: Record<string, number | null>; open_opportunities: number; top_opportunity: string | null; unread_alerts: number }[] };
+
+
+export type TourStep = { n: number; key: string; page_kind: string; page_url: string; role: string; say: string; why: string; image: boolean; box?: { x: number; y: number; w: number; h: number } | null; capture_id?: string | null; fix?: { opportunity_id: string | null; title: string; effort: number; severity: string } | null };
+export type Tour = { id: string; polished: boolean; ai: { calls?: number; accepted?: number; prompt_tokens?: number; output_tokens?: number }; steps: TourStep[]; shared: boolean; share_expires: string | null; capture_available: boolean; estimate_polish: { calls: number; prompt_tokens: number; output_tokens: number } };

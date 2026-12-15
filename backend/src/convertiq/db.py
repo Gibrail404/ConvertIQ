@@ -4,7 +4,7 @@ import datetime as dt
 import secrets
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine
+from sqlalchemy import LargeBinary, JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
@@ -452,3 +452,41 @@ class BrandGuidelines(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     text: Mapped[str] = mapped_column(Text, default="")
     updated: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
+class Walkthrough(Base):
+    """A spoken, animated tour of what the scan found. The script is built by code from stored findings; one row per store and content hash, so an unchanged scan never rebuilds it."""
+    __tablename__ = "walkthroughs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[str] = mapped_column(String(32), default="")
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    polished: Mapped[bool] = mapped_column(Boolean, default=False)                   # true once the optional one-call wording pass was accepted
+    ai: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)                   # what the wording pass cost: calls and the tokens Google reported
+    share_token: Mapped[str | None] = mapped_column(String(48), nullable=True, unique=True)
+    share_expires: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class TtsCache(Base):
+    """Spoken audio kept by hash of (voice, text), so the same sentence is never synthesised twice, for any store or user."""
+    __tablename__ = "tts_cache"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    mime: Mapped[str] = mapped_column(String(40), default="audio/wav")
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
+class PageCapture(Base):
+    """A screenshot of one public page of a store plus where named elements sit on it, for the tour to point at."""
+    __tablename__ = "page_captures"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(500))
+    viewport: Mapped[str] = mapped_column(String(10), default="desktop")
+    width: Mapped[int] = mapped_column(Integer, default=0)
+    height: Mapped[int] = mapped_column(Integer, default=0)
+    image: Mapped[bytes] = mapped_column(LargeBinary)
+    elements: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)             # role -> {x, y, w, h} as 0..1 fractions of the page image
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)

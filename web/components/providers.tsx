@@ -81,6 +81,7 @@ export function Providers({ children }: { children: ReactNode }) {
     window.addEventListener(SIGNED_OUT_EVENT, out);
     return () => { window.removeEventListener(SIGNED_OUT_EVENT, out); window.removeEventListener("keydown", key); };
   }, []);
+  if (path.startsWith("/share/")) return <>{children}</>;          // a shared tour is public and read-only
   if (!ready) return <div className="boot"><span className="spinner" aria-hidden="true" /></div>;
   if (!session) return <Welcome onSave={save} />;
   return (

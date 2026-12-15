@@ -52,6 +52,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
           </div>
           {score != null && <span className={`scorepill ${tone}`} title="Latest conversion score out of 100"><i />{Math.round(score)}<small className="muted">/100</small></span>}
           {scanning && <span className="scanning" role="status"><span className="spinner" aria-hidden="true" />Scanning</span>}
+          {score != null && !scanning && <Link href={`/stores/${id}/tour`} className="btn tour-btn">Walk me through it</Link>}
           <button type="button" className="btn primary" onClick={scan} disabled={scanning}>{scanning ? "Scanning…" : "Scan store"}</button>
         </div>
         <nav className="storetabs" aria-label="Store sections">

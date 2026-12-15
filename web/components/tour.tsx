@@ -1,0 +1,117 @@
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { createPortal } from "react-dom";
+import type { TourStep } from "@/lib/api";
+
+type Box = { x: number; y: number; w: number; h: number };
+/** Where each element sits in the drawn wireframe, as fractions of the page. Used when there is no screenshot. */
+const WIRE: Record<string, Record<string, Box>> = {
+  product: { image: { x: .06, y: .14, w: .38, h: .74 }, title: { x: .5, y: .14, w: .42, h: .08 }, price: { x: .5, y: .25, w: .2, h: .07 }, description: { x: .5, y: .36, w: .42, h: .22 }, button: { x: .5, y: .64, w: .42, h: .1 }, reviews: { x: .5, y: .78, w: .42, h: .09 }, trust: { x: .5, y: .88, w: .42, h: .06 }, seo: { x: .3, y: .02, w: .4, h: .06 } },
+  site: { header: { x: 0, y: 0, w: 1, h: .1 }, seo: { x: .3, y: .02, w: .4, h: .06 }, page: { x: .05, y: .16, w: .9, h: .66 }, trust: { x: .05, y: .86, w: .9, h: .1 } },
+  collection: { collection: { x: .22, y: .16, w: .74, h: .72 }, filters: { x: .03, y: .16, w: .17, h: .72 }, page: { x: .05, y: .16, w: .9, h: .7 } },
+};
+const FALLBACK: Box = { x: .05, y: .16, w: .9, h: .7 };
+const boxFor = (s: TourStep): Box => s.box ?? WIRE[s.page_kind]?.[s.role] ?? WIRE.site[s.role] ?? FALLBACK;
+
+function Wire({ kind }: { kind: string }) {
+  const r = (b: Box, k: string, extra = "") => <rect key={k + extra} x={b.x * 640} y={b.y * 400} width={b.w * 640} height={b.h * 400} rx={6} className="wf" />;
+  const m = WIRE[kind] ?? WIRE.site;
+  return (
+    <svg viewBox="0 0 640 400" className="wire" aria-hidden="true">
+      <rect x="0" y="0" width="640" height="400" className="wf-bg" />
+      {kind === "product" && <>{r(m.image, "i")}{r(m.title, "t")}{r(m.price, "p")}{r(m.description, "d")}{r(m.button, "b")}{r(m.reviews, "r")}{r(m.trust, "s")}<circle cx="140" cy="170" r="46" className="wf-dot" /></>}
+      {kind === "collection" && <>{r(m.filters, "f")}{Array.from({ length: 6 }, (_, i) => <rect key={i} x={142 + (i % 3) * 156} y={70 + Math.floor(i / 3) * 150} width={140} height={136} rx={8} className="wf" />)}</>}
+      {kind === "site" && <>{r(m.header, "h")}{r(m.page, "g")}{r(m.trust, "f")}{Array.from({ length: 4 }, (_, i) => <rect key={i} x={50 + i * 140} y={110} width={120} height={150} rx={8} className="wf" />)}</>}
+    </svg>
+  );
+}
+
+type Voice = "browser" | "neural" | "off";
+const SPEEDS = [1, 1.25, 1.5];
+
+/** The tour player: pans to the problem, rings it, says one sentence. Works muted (captions) and offline (browser voice). */
+export function TourPlayer({ steps, imageUrl, audioFor, fixHref, onClose, onShare, neuralAvailable = false, title }: {
+  steps: TourStep[]; imageUrl: (s: TourStep) => Promise<string | null>; audioFor?: (n: number) => Promise<string | null>; fixHref?: (s: TourStep) => string | null; onClose: () => void; onShare?: () => Promise<string | null>; neuralAvailable?: boolean; title?: string;
+}) {
+  const [i, setI] = useState(0), [playing, setPlaying] = useState(true), [speed, setSpeed] = useState(1), [done, setDone] = useState(false);
+  const [voice, setVoice] = useState<Voice>("browser"), [imgs, setImgs] = useState<Record<number, string | null>>({}), [shareUrl, setShareUrl] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null), audio = useRef<HTMLAudioElement | null>(null);
+  const step = steps[Math.min(i, steps.length - 1)];
+  useEffect(() => { try { const v = localStorage.getItem("convertiq-voice"); if (v === "browser" || v === "off" || (v === "neural" && neuralAvailable)) setVoice(v); } catch { /* ignore */ } }, [neuralAvailable]);
+  useEffect(() => { let live = true; if (step && step.image && !(step.n in imgs)) imageUrl(step).then((u) => { if (live) setImgs((m) => ({ ...m, [step.n]: u })); }); return () => { live = false; }; }, [step, imgs, imageUrl]);
+  const stop = useCallback(() => { if (timer.current) clearTimeout(timer.current); if (typeof window !== "undefined") window.speechSynthesis?.cancel(); audio.current?.pause(); audio.current = null; }, []);
+  const next = useCallback(() => { stop(); setI((k) => { if (k + 1 >= steps.length) { setDone(true); return k; } return k + 1; }); }, [steps.length, stop]);
+  // speak (or wait out reading time), then move on
+  useEffect(() => {
+    if (done || !playing || !step) return;
+    const words = step.say.split(/\s+/).length, readMs = Math.max(3500, words * 380 / speed);
+    let cancelled = false;
+    const after = (ms: number) => { timer.current = setTimeout(() => { if (!cancelled) next(); }, ms); };
+    (async () => {
+      if (voice === "neural" && audioFor) {
+        const url = await audioFor(step.n).catch(() => null);
+        if (cancelled) return;
+        if (url) { const a = new Audio(url); a.playbackRate = speed; audio.current = a; a.onended = () => after(500); a.play().catch(() => after(readMs)); return; }
+      }
+      if (voice !== "off" && typeof window !== "undefined" && window.speechSynthesis) {
+        const u = new SpeechSynthesisUtterance(step.say); u.rate = speed; u.onend = () => after(600); u.onerror = () => after(readMs);
+        window.speechSynthesis.cancel(); window.speechSynthesis.speak(u); return;
+      }
+      after(readMs + 600);
+    })();
+    return () => { cancelled = true; stop(); };
+  }, [i, playing, voice, speed, done, step, audioFor, next, stop]);
+  useEffect(() => () => stop(), [stop]);
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); else if (e.key === "ArrowRight") next(); else if (e.key === "ArrowLeft") { stop(); setDone(false); setI((n) => Math.max(0, n - 1)); } else if (e.key === " ") { e.preventDefault(); setPlaying((p) => !p); } };
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  }, [next, onClose, stop]);
+  const b = step ? boxFor(step) : FALLBACK;
+  const s = Math.min(2.2, Math.max(1, 0.5 / Math.max(b.w, b.h)));
+  const cam = useMemo(() => { const cx = b.x + b.w / 2, cy = b.y + b.h / 2; const clamp = (v: number) => Math.min(0, Math.max(1 - s, v)); return { transform: `translate(${clamp(.5 - cx * s) * 100}%, ${clamp(.5 - cy * s) * 100}%) scale(${s})` }; }, [b.x, b.y, b.w, b.h, s]);
+  const cycle = () => { const order: Voice[] = neuralAvailable ? ["browser", "neural", "off"] : ["browser", "off"]; const n = order[(order.indexOf(voice) + 1) % order.length]; setVoice(n); try { localStorage.setItem("convertiq-voice", n); } catch { /* ignore */ } };
+  const href = step && fixHref ? fixHref(step) : null;
+  if (!step || typeof document === "undefined") return null;
+  return createPortal(
+    <div className="tour" role="dialog" aria-label="Store walkthrough">
+      <header className="tour-top"><span className="eyebrow">{title ?? "Store walkthrough"}</span><button type="button" className="btn" onClick={() => { stop(); onClose(); }}>Close</button></header>
+      {!done ? (
+        <div className="tour-stage">
+          <div className="tour-view">
+            <div className="tour-cam" style={cam}>
+              {imgs[step.n] ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={imgs[step.n] as string} alt="" className="tour-shot" /> : <Wire kind={step.page_kind} />}
+              <span key={step.n} className="tour-ring" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }} />
+            </div>
+            <span className="tour-scan" aria-hidden="true" />
+            {!imgs[step.n] && <span className="tour-note">Illustration of the page layout</span>}
+          </div>
+          <aside className="tour-say" key={step.n}>
+            <span className="tour-count">{step.n + 1} of {steps.length}</span>
+            <p className="tour-line">{step.say.split(" ").map((w, k) => <span key={k} style={{ animationDelay: `${k * 55 / speed}ms`, marginRight: ".28em" }}>{w}</span>)}</p>
+            {step.why && <p className="tour-why"><b>Why it matters</b>{step.why}</p>}
+            {step.fix && href && <Link href={href} className="btn primary" onClick={stop}>Draft the fix</Link>}
+          </aside>
+        </div>
+      ) : (
+        <div className="tour-end">
+          <h2>That is the picture.</h2>
+          <ol>{steps.filter((x) => x.fix).map((x) => <li key={x.n}>{x.fix?.title}</li>)}</ol>
+          <div className="row"><Link href={steps.find((x) => x.fix) && fixHref ? (fixHref(steps.find((x) => x.fix) as TourStep) ?? "#") : "#"} className="btn primary" onClick={stop}>Open priorities</Link>
+            <button type="button" className="btn" onClick={() => { setDone(false); setI(0); setPlaying(true); }}>Replay</button>
+            {onShare && <button type="button" className="btn" onClick={async () => { const u = await onShare(); setShareUrl(u); if (u) navigator.clipboard?.writeText(u); }}>{shareUrl ? "Link copied" : "Share link"}</button>}</div>
+          {shareUrl && <p className="muted small">Anyone with this link can watch for 7 days. It shows the words and pictures only.</p>}
+        </div>
+      )}
+      <footer className="tour-bar">
+        <button type="button" className="btn" onClick={() => { stop(); setDone(false); setI((n) => Math.max(0, n - 1)); }} aria-label="Previous">Back</button>
+        <button type="button" className="btn primary" onClick={() => setPlaying((p) => !p)}>{playing ? "Pause" : "Play"}</button>
+        <button type="button" className="btn" onClick={next} aria-label="Next">Next</button>
+        <div className="tour-dots" role="tablist">{steps.map((x) => <button key={x.n} type="button" role="tab" aria-selected={x.n === i && !done} className={x.n < i || done ? "d done" : x.n === i ? "d on" : "d"} onClick={() => { stop(); setDone(false); setI(x.n); }} aria-label={`Step ${x.n + 1}`} />)}</div>
+        <button type="button" className="btn" onClick={() => setSpeed(SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length])}>{speed}x</button>
+        <button type="button" className="btn" onClick={cycle}>{voice === "browser" ? "Voice: browser" : voice === "neural" ? "Voice: neural" : "Captions only"}</button>
+      </footer>
+    </div>,
+    document.body,
+  );
+}

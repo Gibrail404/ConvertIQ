@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import agent as agent_mod, crawl as crawl_mod, intel as intel_mod, monitor as monitor_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
+from . import walkthrough_api, agent as agent_mod, crawl as crawl_mod, intel as intel_mod, monitor as monitor_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
@@ -542,6 +542,7 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
 
     from types import SimpleNamespace
     intel_mod.register(app, SimpleNamespace(llm_for=llm_for, record_calls=record_calls, db=db, current_user=current_user, own_store=own_store, readable_run=readable_run, limiter=limiter, SessionLocal=SessionLocal, submit=submit, exp_out=lambda s, ex: exp_out(s, ex)))
+    walkthrough_api.register(app, SimpleNamespace(llm_for=llm_for, record_calls=record_calls, db=db, current_user=current_user, own_store=own_store, readable_run=readable_run, limiter=limiter, SessionLocal=SessionLocal, submit=submit, exp_out=lambda s, ex: exp_out(s, ex)))
 
     # ---------- connectors (read only) ----------
     def run_connector(st: Store) -> dict[str, Any]:

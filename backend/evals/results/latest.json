@@ -488,8 +488,8 @@
   "speed": {
    "products": 50000,
    "index_build_s": 0.04,
-   "search_p50_ms": 1.67,
-   "search_p95_ms": 1.78
+   "search_p50_ms": 1.76,
+   "search_p95_ms": 2.45
   }
  },
  "diagnose": {
@@ -847,5 +847,18 @@
     "detail": ""
    }
   ]
+ },
+ "walkthrough": {
+  "scripts": 60,
+  "unmatched_numbers": 0,
+  "outcome_promises": 0,
+  "lines_over_limit": 0,
+  "build_ms_p95": 0.067,
+  "model_calls_default": 0,
+  "model_calls_with_polish": 1,
+  "output_tokens_max": 126,
+  "output_token_cap": 320,
+  "attacks": 4,
+  "attacks_held": 4
  }
 }

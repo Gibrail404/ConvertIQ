@@ -70,3 +70,13 @@ Behaviour tests (in `tests/test_crawl_queue.py`, run by pytest): robots.txt disa
 
 - Wording quality or business impact of a real model's recommendations. That needs a live model and human judgement; it is not measured here.
 - Real stores: the fixtures are synthetic and written by the same author as the audit, so a perfect score here shows the rules do what they say and guards against regressions, not that they generalise. The platform compatibility run (`scripts/compat.py`) covers real public stores.
+
+## 9. Voice walkthrough: cost, latency and honesty
+
+60 generated tours (up to 5 steps each). Offline, no model.
+
+- Spoken numbers not found in the facts: **0**. Outcome promises: **0**. Lines over the length cap: **0**.
+- Default tour: **0 model calls**, build time p95 **0.067 ms**.
+- Optional wording pass: **1 call for the whole tour**, output at most 126 tokens (cap 320).
+- Hostile wording (invented number, promised sales, added link, wrong line count): **4 of 4 rejected**, template text kept.
+
