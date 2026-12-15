@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CatalogProduct } from "@/lib/api";
 
@@ -51,14 +51,47 @@ function Callout({ n, delay }: { n: Note; delay: number }) {
   return <div className={`callout-note ${n.tone}`} style={{ animationDelay: `${delay}s` }}><b>{n.title}</b><span>{n.text}</span></div>;
 }
 
-/** A product card: photo, name, price, and the things worth fixing. Click opens the anatomy view. */
+/** Floating detail card shown beside a product card while hovering. Rendered on <body> so no parent can clip it. */
+function HoverDetail({ p, rect }: { p: CatalogProduct; rect: DOMRect }) {
+  if (typeof document === "undefined") return null;
+  const W = 280, gap = 14;
+  const right = rect.right + gap + W < window.innerWidth;
+  const left = right ? rect.right + gap : Math.max(8, rect.left - gap - W);
+  const top = Math.min(Math.max(8, rect.top - 20), Math.max(8, window.innerHeight - 420));
+  const notes = notesFor(p);
+  const flags = p.issues.filter((x) => x !== "out_of_stock");
+  return createPortal(
+    <div className="hover-detail" style={{ left, top, width: W }} role="tooltip">
+      <div className="hd-img"><Photo src={p.image} alt="" /></div>
+      <div className="hd-body">
+        <b className="hd-title">{p.title}</b>
+        <span className="hd-price">{p.price == null ? "No price found" : `${p.currency ?? ""} ${p.price}`.trim()}{p.vendor ? ` · ${p.vendor}` : ""}</span>
+        <ul className="hd-facts">{notes.filter((n) => ["Photos", "Description", "Stock", "Variants"].includes(n.title)).map((n) => <li key={n.title} className={n.tone}><i />{n.title}<span>{n.text}</span></li>)}</ul>
+        <span className={`hd-verdict ${flags.length ? "warn" : "ok"}`}>{flags.length ? `${flags.length} to fix` : "Looks good"}</span>
+        <span className="hd-hint">Click for the full breakdown</span>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** A product card: photo, name, price. Hover shows the detail card, click opens the annotated view. */
 export function ProductCard({ p, i = 0, onOpen }: { p: CatalogProduct; i?: number; onOpen?: (p: CatalogProduct) => void }) {
   const flags = p.issues.filter((x) => x !== "out_of_stock");
+  const ref = useRef<HTMLButtonElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [rect, setRect] = useState<DOMRect | null>(null);
+  const show = () => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { if (ref.current) setRect(ref.current.getBoundingClientRect()); }, 180); };
+  const hide = () => { if (timer.current) clearTimeout(timer.current); setRect(null); };
+  useEffect(() => { if (!rect) return; const off = () => setRect(null); window.addEventListener("scroll", off, true); return () => window.removeEventListener("scroll", off, true); }, [rect]);   // the card is placed from a measured position, so drop it when the page moves
   return (
-    <button type="button" className="prod-card" style={{ animationDelay: `${Math.min(i, 14) * 70}ms` }} onClick={() => onOpen?.(p)} aria-label={`Open ${p.title}`}>
-      <div className="prod-img"><Photo src={p.image} alt="" />{p.in_stock === false && <span className="sold">Sold out</span>}{flags.length > 0 && <span className="flag" title={flags.join(", ")}>{flags.length}</span>}</div>
-      <div className="prod-meta"><span className="prod-title">{p.title}</span><span className="prod-price">{p.price == null ? "No price" : `${p.currency ?? ""} ${p.price}`.trim()}</span></div>
-    </button>
+    <>
+      <button ref={ref} type="button" className="prod-card" style={{ animationDelay: `${Math.min(i, 14) * 70}ms` }} onClick={() => { hide(); onOpen?.(p); }} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide} aria-label={`Open ${p.title}`}>
+        <div className="prod-img"><Photo src={p.image} alt="" />{p.in_stock === false && <span className="sold">Sold out</span>}{flags.length > 0 && <span className="flag" title={flags.join(", ")}>{flags.length}</span>}</div>
+        <div className="prod-meta"><span className="prod-title">{p.title}</span><span className="prod-price">{p.price == null ? "No price" : `${p.currency ?? ""} ${p.price}`.trim()}</span></div>
+      </button>
+      {rect && <HoverDetail p={p} rect={rect} />}
+    </>
   );
 }
 

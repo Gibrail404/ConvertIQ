@@ -64,7 +64,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
       </div>
       {scanning && st && <ScanStage token={session.token} id={id} host={st.host} run={crawl.data?.run ?? null} auditing={st.audit?.status === "running"} />}
       {finished && !scanning && <p className="callout scan-done" role="status">Scan complete. {crawl.data?.run?.stats.products_read ?? 0} products read{score != null ? `, conversion score ${Math.round(score)}` : ""}. Start with <Link href={`/stores/${id}/opportunities`}>Priorities</Link>.</p>}
-      {children}
+      <div className="in-store">{children}</div>
     </ScanCtx.Provider>
   );
 }
