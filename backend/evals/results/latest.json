@@ -402,9 +402,94 @@
   "scores": {
    "catalog": 95.4,
    "conversion": null,
-   "overall": 95.8,
+   "merch": 85.2,
+   "overall": 93.7,
    "seo": 96.2
   },
   "scores_reproducible": true
+ },
+ "similarity": {
+  "products": 740,
+  "planted": 120,
+  "negatives": 120,
+  "curve": [
+   {
+    "threshold": 0.5,
+    "near_precision": 0.5797101449275363,
+    "near_recall": 1.0
+   },
+   {
+    "threshold": 0.55,
+    "near_precision": 0.6153846153846154,
+    "near_recall": 1.0
+   },
+   {
+    "threshold": 0.6,
+    "near_precision": 0.6451612903225806,
+    "near_recall": 1.0
+   },
+   {
+    "threshold": 0.65,
+    "near_precision": 0.7755102040816326,
+    "near_recall": 0.95
+   },
+   {
+    "threshold": 0.7,
+    "near_precision": 0.875,
+    "near_recall": 0.875
+   },
+   {
+    "threshold": 0.75,
+    "near_precision": 0.9459459459459459,
+    "near_recall": 0.875
+   },
+   {
+    "threshold": 0.8,
+    "near_precision": 0.9714285714285714,
+    "near_recall": 0.85
+   },
+   {
+    "threshold": 0.85,
+    "near_precision": 1.0,
+    "near_recall": 0.5
+   },
+   {
+    "threshold": 0.9,
+    "near_precision": 1.0,
+    "near_recall": 0.5
+   }
+  ],
+  "chosen_threshold": 0.8,
+  "default_threshold": 0.8,
+  "at_default": {
+   "exact": {
+    "planted": 40,
+    "predicted": 40,
+    "precision": 1.0,
+    "recall": 1.0
+   },
+   "near": {
+    "planted": 40,
+    "predicted": 35,
+    "precision": 0.9714285714285714,
+    "recall": 0.85
+   },
+   "variant": {
+    "planted": 40,
+    "predicted": 40,
+    "precision": 1.0,
+    "recall": 1.0
+   },
+   "any_duplicate": {
+    "precision": 0.991304347826087,
+    "recall": 0.95
+   }
+  },
+  "speed": {
+   "products": 50000,
+   "index_build_s": 0.04,
+   "search_p50_ms": 1.7,
+   "search_p95_ms": 1.87
+  }
  }
 }

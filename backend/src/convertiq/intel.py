@@ -7,8 +7,8 @@ from typing import Any
 from fastapi import Depends, HTTPException
 from sqlalchemy import func, select
 
-from . import analysis, rules as R
-from .db import Finding, PageSignal, ScoreSnapshot, User
+from . import analysis, merch as merch_mod, rules as R, similarity
+from .db import ClusterDismissal, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
 
 SEO_CATEGORIES = [
     ("Titles", ["seo.missing_title", "seo.title_length", "seo.duplicate_title"]),
@@ -32,7 +32,7 @@ def register(app, ctx: SimpleNamespace) -> None:
     def rules_catalogue():
         """Every rule, its weight and version. Scores are computed only from these."""
         return {"rules": [rule_out(r) for r in R.RULES.values()], "severity_weight": R.SEVERITY_WEIGHT,
-                "score_formula": "score = 100 x (1 - penalty / maximum). penalty = sum of rule weight x share of items affected. maximum = sum of the weights of the rules that apply. Overall = catalog 35%, SEO 35%, conversion 30% (modules without data are left out)."}
+                "score_formula": "score = 100 x (1 - penalty / maximum). penalty = sum of rule weight x share of items affected. maximum = sum of the weights of the rules that apply. Overall = catalog 30%, SEO 30%, conversion 25%, merchandising 15% (modules without data are left out)."}
 
     @app.get("/v1/stores/{store_id}/overview")
     def overview(store_id: str, s=Depends(db), user: User = Depends(current_user)):
@@ -49,7 +49,7 @@ def register(app, ctx: SimpleNamespace) -> None:
         prev = trend[-2] if len(trend) >= 2 and trend[-1]["run_id"] == run.id else None
         scores = {m: {"score": x.score, "delta": (round(x.score - prev[m], 1) if prev and x.score is not None and prev.get(m) is not None else None)} for m, x in snaps.items()}
         weakest = []
-        for m in ("catalog", "seo", "conversion"):
+        for m in ("catalog", "seo", "conversion", "merch"):
             for rid, d in (snaps[m].detail.get("rules", {}) if m in snaps else {}).items():
                 weakest.append({"rule_id": rid, "module": m, "title": R.RULES[rid]["title"], "affected": d["affected"], "of": d["of"], "penalty": d["penalty"], "severity": R.RULES[rid]["severity"]})
         weakest.sort(key=lambda x: -x["penalty"])
@@ -104,3 +104,111 @@ def register(app, ctx: SimpleNamespace) -> None:
         if not run:
             raise HTTPException(404, "Read the catalog first.")
         return analysis.analyze_run(ctx.SessionLocal, run.id)
+
+
+    # ---------- merchandising and similarity ----------
+    def _merch_inputs(s, run):
+        prows = list(s.scalars(select(StoreProduct).where(StoreProduct.run_id == run.id)))
+        products = {p.url: dict(url=p.url, title=p.title, price=p.price, in_stock=p.in_stock, vendor=p.vendor, image=p.image) for p in prows}
+        cols = [dict(handle=c.handle, title=c.title, url=c.url, declared_count=c.declared_count) for c in s.scalars(select(StoreCollection).where(StoreCollection.run_id == run.id))]
+        edges = [(e.src, e.dst) for e in s.scalars(select(StoreEdge).where(StoreEdge.run_id == run.id, StoreEdge.rel == "in_collection"))]
+        return products, cols, edges
+
+    @app.get("/v1/stores/{store_id}/merchandising")
+    def merchandising(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            return {"run_id": None, "collections": []}
+        products, cols, edges = _merch_inputs(s, run)
+        metrics = merch_mod.collection_metrics(cols, edges, products, (run.stats or {}).get("collection_features") or {})
+        fs = {}
+        for f in s.scalars(select(Finding).where(Finding.run_id == run.id, Finding.module == "merch", Finding.entity_type == "collection")):
+            fs.setdefault(f.entity_ref, []).append({"rule_id": f.rule_id, "title": R.RULES[f.rule_id]["title"], "severity": f.severity})
+        for m in metrics:
+            m["issues"] = fs.get(m["handle"], [])
+        placements = s.scalar(select(func.count()).select_from(Finding).where(Finding.run_id == run.id, Finding.rule_id == "merch.over_placed")) or 0
+        return {"run_id": run.id, "collections": metrics, "over_placed_products": placements, "objectives": merch_mod.OBJECTIVES,
+                "note": "Built from the public catalog only: price, availability, brand and which products sit in which collection. No sales or traffic data."}
+
+    @app.get("/v1/stores/{store_id}/collections/{handle}/optimize")
+    def optimize(store_id: str, handle: str, objective: str = "availability_first", s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            raise HTTPException(404, "Read the catalog first.")
+        if objective not in merch_mod.OBJECTIVES:
+            raise HTTPException(422, "Unknown objective.")
+        products, _, edges = _merch_inputs(s, run)
+        rows = [products[u] for h, u in edges if h == handle and u in products]
+        if not rows:
+            raise HTTPException(404, "No products were read for this collection.")
+        prev = merch_mod.preview_order(rows, objective)
+        info = {u: {"title": products[u]["title"], "price": products[u]["price"], "in_stock": products[u]["in_stock"], "image": products[u]["image"]} for u in prev["after"][:60]}
+        info.update({u: {"title": products[u]["title"], "price": products[u]["price"], "in_stock": products[u]["in_stock"], "image": products[u]["image"]} for u in prev["before"][:60]})
+        return {**prev, "before": prev["before"][:60], "after": prev["after"][:60], "products": info}
+
+    @app.get("/v1/stores/{store_id}/clusters")
+    def list_clusters(store_id: str, kind: str = "", dismissed: bool = False, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            return {"run_id": None, "items": [], "counts": {}}
+        gone = set(s.scalars(select(ClusterDismissal.signature).where(ClusterDismissal.store_id == st.id)))
+        rows = [c for c in s.scalars(select(ProductCluster).where(ProductCluster.run_id == run.id))]
+        counts: dict[str, int] = {}
+        items = []
+        for c in rows:
+            is_gone = c.signature in gone
+            if is_gone != dismissed:
+                continue
+            counts[c.kind] = counts.get(c.kind, 0) + 1
+            if kind and c.kind != kind:
+                continue
+            items.append({"id": c.id, "kind": c.kind, "score": c.score, "size": c.size, "signature": c.signature, "products": c.products})
+        items.sort(key=lambda c: ({"exact": 0, "variant": 1, "near": 2}[c["kind"]], -c["size"]))
+        return {"run_id": run.id, "counts": counts, "items": items[:200],
+                "explain": {"exact": "Same words, brand and price.", "near": f"Very similar wording (at least {int(similarity.NEAR_THRESHOLD * 100)}% overlap) and brand; price within range.", "variant": "Same product name apart from a colour or size word."}}
+
+    def _cluster(s, st, cid: int) -> ProductCluster:
+        c = s.get(ProductCluster, cid)
+        if not c or c.store_id != st.id:
+            raise HTTPException(404, "Not found.")
+        return c
+
+    @app.post("/v1/stores/{store_id}/clusters/{cid}/dismiss")
+    def dismiss_cluster(store_id: str, cid: int, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        c = _cluster(s, st, cid)
+        if not s.scalar(select(ClusterDismissal).where(ClusterDismissal.store_id == st.id, ClusterDismissal.signature == c.signature)):
+            s.add(ClusterDismissal(store_id=st.id, signature=c.signature))
+            s.commit()
+        return {"ok": True}
+
+    @app.post("/v1/stores/{store_id}/clusters/{cid}/restore")
+    def restore_cluster(store_id: str, cid: int, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        c = _cluster(s, st, cid)
+        s.query(ClusterDismissal).filter(ClusterDismissal.store_id == st.id, ClusterDismissal.signature == c.signature).delete()
+        s.commit()
+        return {"ok": True}
+
+    _index_cache: dict[str, Any] = {}
+
+    @app.get("/v1/stores/{store_id}/similar")
+    def similar(store_id: str, url: str, k: int = 8, s=Depends(db), user: User = Depends(current_user)):
+        """Products most like the given one, by wording. The index is built once per crawl and kept in memory."""
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            raise HTTPException(404, "Read the catalog first.")
+        if run.id not in _index_cache:
+            if len(_index_cache) > 8:
+                _index_cache.clear()
+            rows = list(s.scalars(select(StoreProduct).where(StoreProduct.run_id == run.id)))
+            _index_cache[run.id] = similarity.Index([similarity.make_item(p.url, p.title, p.price, p.vendor, p.image) for p in rows])
+        idx = _index_cache[run.id]
+        me = next((i for i in idx.items if i.url == url), None)
+        if not me:
+            raise HTTPException(404, "Product not found.")
+        return {"url": url, "similar": idx.search(me.title, max(1, min(k, 20)), me.price, me.vendor, exclude_url=url)}

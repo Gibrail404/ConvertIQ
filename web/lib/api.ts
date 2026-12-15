@@ -97,3 +97,10 @@ export type FindingT = { id: number; module: string; rule_id: string; rule_title
 export type FindingPage = { run_id: string | null; total: number; items: FindingT[] };
 export type SeoAudit = { run_id: string | null; pages_fetched?: number; by_type?: Record<string, number>; page_status?: { critical: number; warning: number; info: number; healthy: number }; categories?: { name: string; status: "ok" | "critical" | "warning" | "info"; rules: { rule_id: string; title: string; affected: number; severity: string }[] }[]; note?: string };
 export type RuleDoc = { id: string; module: string; entity: string; title: string; why: string; weight: number; severity: "high" | "medium" | "low"; version: number };
+
+// ---- merchandising and similarity (Phase 3) ----
+export type CollectionMetric = { handle: string; title: string; url: string; declared: number | null; read: number; price_min: number | null; price_median: number | null; price_max: number | null; sold_out_share: number | null; top_vendor: string | null; top_vendor_share: number | null; vendors: number; filters: boolean | null; sort: boolean | null; issues: { rule_id: string; title: string; severity: string }[] };
+export type MerchView = { run_id: string | null; collections: CollectionMetric[]; over_placed_products?: number; objectives?: Record<string, string>; note?: string };
+export type LayoutPreview = { objective: string; description: string; moved: number; total: number; before: string[]; after: string[]; products: Record<string, { title: string; price: number | null; in_stock: boolean | null; image: string | null }>; label: string };
+export type ClusterT = { id: number; kind: "exact" | "near" | "variant"; score: number; size: number; signature: string; products: { url: string; title: string; price: number | null }[] };
+export type ClusterList = { run_id: string | null; counts: Record<string, number>; items: ClusterT[]; explain?: Record<string, string> };

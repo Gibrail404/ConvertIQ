@@ -310,3 +310,26 @@ class ScoreSnapshot(Base):
     detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # totals and per-rule penalties, enough to recompute the score
     created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
     __table_args__ = (UniqueConstraint("run_id", "module", name="uq_score_run_module"), Index("ix_score_store", "store_id", "created"))
+
+
+class ProductCluster(Base):
+    """Products that look like the same thing: exact duplicates, near duplicates, or variants (colour, size). Reviewable and dismissible."""
+    __tablename__ = "product_clusters"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(8))                         # exact | near | variant
+    signature: Mapped[str] = mapped_column(String(24))                   # stable id of the member set, so a dismissal survives the next crawl
+    score: Mapped[float] = mapped_column(Float, default=1.0)
+    size: Mapped[int] = mapped_column(Integer, default=2)
+    products: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    __table_args__ = (Index("ix_cluster_store_run", "store_id", "run_id"),)
+
+
+class ClusterDismissal(Base):
+    __tablename__ = "cluster_dismissals"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    signature: Mapped[str] = mapped_column(String(24))
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    __table_args__ = (UniqueConstraint("store_id", "signature", name="uq_dismissal"),)

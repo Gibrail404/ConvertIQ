@@ -5,7 +5,7 @@ import { useSession } from "@/components/providers";
 import { useApi, type FindingPage, type HealthOverview, type SeoAudit } from "@/lib/api";
 import { Chip, EmptyViz, ErrorBox, ICONS, Loading, PageHeader, ScoreRing } from "@/components/ui";
 
-const MODULES: [string, string][] = [["catalog", "Catalog"], ["seo", "SEO"], ["conversion", "Conversion"]];
+const MODULES: [string, string][] = [["catalog", "Catalog"], ["seo", "SEO"], ["conversion", "Conversion"], ["merch", "Merchandising"]];
 const SEV: Record<string, "high" | "warn" | "neutral"> = { high: "high", medium: "warn", low: "neutral" };
 const STATUS_KIND: Record<string, "good" | "high" | "warn" | "neutral"> = { ok: "good", critical: "high", warning: "warn", info: "neutral" };
 
@@ -87,7 +87,7 @@ export default function HealthPage({ params }: { params: Promise<{ id: string }>
   const [tab, setTab] = useState<"overview" | "seo" | "findings">("overview");
   return (
     <>
-      <PageHeader title="Store health" lede={<>Scores computed from findings, each with its evidence. <Link href={`/stores/${id}/catalog`}>Catalog</Link> · <Link href={`/stores/${id}`}>Audit</Link> · <Link href="/rules">Rules</Link></>} />
+      <PageHeader title="Store health" lede={<>Scores computed from findings, each with its evidence. <Link href={`/stores/${id}/catalog`}>Catalog</Link> · <Link href={`/stores/${id}/merch`}>Merchandising</Link> · <Link href={`/stores/${id}`}>Audit</Link> · <Link href="/rules">Rules</Link></>} />
       {ov.error ? <ErrorBox message={ov.error} onRetry={ov.reload} /> : ov.loading && !ov.data ? <Loading what="Loading" /> : !ov.data?.run_id ? (
         <EmptyViz icon={ICONS.pulse} title="Nothing to score yet" text="Read the store's catalog first. ConvertIQ then checks the catalog and SEO and scores them." href={`/stores/${id}/catalog`} cta="Read the catalog" />
       ) : (

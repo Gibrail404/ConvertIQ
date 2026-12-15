@@ -59,6 +59,17 @@ _r("seo.robots_blocks_catalog", "seo", "site", "robots.txt blocks parts of the c
 _r("conv.no_policy_pages", "conversion", "site", "No shipping or returns page found in the sitemap", "Buyers look for delivery and returns terms before paying.", 5, "medium")
 
 
+_r("merch.empty_collection", "merch", "collection", "Collection has no products", "Shoppers who land here see nothing to buy.", 6, "high")
+_r("merch.thin_collection", "merch", "collection", "Collection has fewer than 5 products", "Very small collections give little to browse and rarely rank.", 4, "medium")
+_r("merch.mostly_sold_out", "merch", "collection", "More than half of the products are sold out", "Visitors see mostly unavailable items.", 5, "medium")
+_r("merch.vendor_dominance", "merch", "collection", "One brand fills over 80% of the collection", "A collection dominated by one brand offers little choice.", 2, "low")
+_r("merch.price_spread_wide", "merch", "collection", "Cheapest and priciest differ by more than 30 times", "Very wide price ranges make a collection hard to browse and compare.", 2, "low")
+_r("merch.no_filters", "merch", "collection", "Large collection without filters", "Collections with many products need filters to be browsable.", 4, "medium")
+_r("merch.no_sort", "merch", "collection", "Large collection without sorting", "Shoppers expect to sort big lists by price or popularity.", 2, "low")
+_r("merch.over_placed", "merch", "product", "Product listed in more than 6 collections", "The same product repeated across many collections crowds out other products.", 2, "low")
+
+
+
 def _register_conversion() -> None:
     from .audit import CHECKS, SITE_CHECKS      # the audit's checks are the conversion rules, so the two can never drift apart
     for cid, c in CHECKS.items():
@@ -223,7 +234,7 @@ def score_module(module: str, counts: dict[str, int], totals: dict[str, int], ha
 
 
 def overall(scores: dict[str, float | None]) -> float | None:
-    w = {"catalog": 0.35, "seo": 0.35, "conversion": 0.30}
+    w = {"catalog": 0.30, "seo": 0.30, "conversion": 0.25, "merch": 0.15}
     have = {m: s for m, s in scores.items() if s is not None and m in w}
     if not have:
         return None

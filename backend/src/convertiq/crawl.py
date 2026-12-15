@@ -288,6 +288,13 @@ def _spread(items: list[str], n: int) -> list[str]:
     return [items[int(i * step)] for i in range(n)]
 
 
+def collection_features(html: str) -> dict[str, bool]:
+    """Does a collection page offer filters and sorting? A text heuristic over the page source: it can miss unusual themes, so the rule only fires when it finds none."""
+    low = html.lower()
+    return {"filters": any(k in low for k in ("filter.v.", "data-filter", "facet", 'class="filter', "class='filter", 'id="filter', "filters-form", "collection-filters")),
+            "sort": any(k in low for k in ("sort_by", 'name="sort', "name='sort", "sort-by", "sortby", "data-sort"))}
+
+
 def collect_signals(c: Crawler, pages: list[tuple[str, str]], product_urls: list[str], collection_urls: list[str]) -> list[dict[str, Any]]:
     from .analysis import parse_signal
     targets = [(c.origin + "/", "home")]
@@ -301,6 +308,8 @@ def collect_signals(c: Crawler, pages: list[tuple[str, str]], product_urls: list
         seen.add(u)
         pg = c.get(u)
         sig = parse_signal(u, t, pg, c.host)
+        if t == "collection" and pg is not None and pg.status == 200:
+            sig["features"] = collection_features(pg.text)
         out.append(sig)
     cand: dict[str, str] = {}
     for sig in out:
@@ -380,6 +389,7 @@ def run_crawl(payload: dict[str, Any], ctx) -> None:
                 _replace(s, PageSignal, run_id, [PageSignal(store_id=store_id, run_id=run_id, url=x["url"][:600], type=x["type"], status=x["status"], title=x["title"], meta=x["meta"], h1=x["h1"], canonical=x["canonical"],
                                                            noindex=x["noindex"], jsonld=x["jsonld"], jsonld_price=x["jsonld_price"], words=x["words"], links=x["links"][:60], found_on=x["found_on"][:600], content_hash=x["content_hash"]) for x in sigs])
             stats["pages_fetched"] = len(sigs)
+            stats["collection_features"] = {x["url"]: x["features"] for x in sigs if x.get("features")}
         except BudgetExceeded:
             budget_hit = True
         stats.update(requests=c.requests, skipped_by_robots=c.skipped_by_robots, budget_hit=budget_hit)

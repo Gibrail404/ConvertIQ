@@ -11,7 +11,8 @@ from bs4 import BeautifulSoup
 from sqlalchemy import delete, select
 
 from . import rules as R
-from .db import Audit, CrawlRun, Finding, PageSignal, ScoreSnapshot, StorePage, StoreProduct, now
+from . import merch, similarity
+from .db import Audit, ClusterDismissal, CrawlRun, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StorePage, StoreProduct, now
 from .safefetch import Page
 
 
@@ -83,8 +84,11 @@ def analyze_run(sm, run_id: str) -> dict[str, Any]:
         if not run:
             return {}
         store_id = run.store_id
-        products = [dict(url=p.url, title=p.title, price=p.price, in_stock=p.in_stock, images=p.images, description_words=p.description_words, vendor=p.vendor, product_type=p.product_type, variants=p.variants)
-                    for p in s.scalars(select(StoreProduct).where(StoreProduct.run_id == run_id))]
+        prows = list(s.scalars(select(StoreProduct).where(StoreProduct.run_id == run_id)))
+        products = [dict(url=p.url, title=p.title, price=p.price, in_stock=p.in_stock, images=p.images, description_words=p.description_words, vendor=p.vendor, product_type=p.product_type, variants=p.variants) for p in prows]
+        sim_items = [similarity.make_item(p.url, p.title, p.price, p.vendor, p.image) for p in prows]
+        cols = [dict(handle=c.handle, title=c.title, url=c.url, declared_count=c.declared_count) for c in s.scalars(select(StoreCollection).where(StoreCollection.run_id == run_id))]
+        edges = [(e.src, e.dst) for e in s.scalars(select(StoreEdge).where(StoreEdge.run_id == run_id, StoreEdge.rel == "in_collection"))]
         signals = [dict(url=x.url, type=x.type, status=x.status, title=x.title, meta=x.meta, h1=x.h1, canonical=x.canonical, noindex=x.noindex, jsonld=x.jsonld or [], jsonld_price=x.jsonld_price, words=x.words, found_on=x.found_on)
                    for x in s.scalars(select(PageSignal).where(PageSignal.run_id == run_id))]
         policy_urls = list(s.scalars(select(StorePage.url).where(StorePage.run_id == run_id, StorePage.type == "policy")))
@@ -97,19 +101,28 @@ def analyze_run(sm, run_id: str) -> dict[str, Any]:
     f_seo = R.seo_findings(signals, prices, site) if signals or not site["sitemap_found"] else []
     checks = res.get("checks") or []
     f_conv = R.conversion_findings(checks, policy_urls, site["sitemap_found"]) if checks else []
-    totals = {"product": len(products), "page": len([x for x in signals if x["type"] != "linked"]), "site": 1, "conv_page": res.get("pages_sampled", 0)}
+    by_url = {p["url"]: p for p in products}
+    placements: dict[str, int] = {}
+    for _, u in edges:
+        placements[u] = placements.get(u, 0) + 1
+    metrics = merch.collection_metrics(cols, edges, by_url, stats.get("collection_features") or {})
+    f_merch = merch.collection_findings(metrics, placements, not stats.get("membership_partial")) if cols else []
+    totals = {"product": len(products), "page": len([x for x in signals if x["type"] != "linked"]), "site": 1, "conv_page": res.get("pages_sampled", 0), "collection": len(cols)}
     snaps: dict[str, Any] = {}
     scores: dict[str, float | None] = {}
-    for module, fs, have in (("catalog", f_cat, bool(products)), ("seo", f_seo, bool(signals)), ("conversion", f_conv, bool(checks))):
+    for module, fs, have in (("catalog", f_cat, bool(products)), ("seo", f_seo, bool(signals)), ("conversion", f_conv, bool(checks)), ("merch", f_merch, bool(cols))):
         sc, detail = R.score_module(module, R.count_by_rule(fs), totals, have)
         scores[module] = sc
         snaps[module] = (sc, {"totals": totals, "rules": detail})
     snaps["overall"] = (R.overall(scores), {"modules": scores})
-    all_f = f_cat + f_seo + f_conv
+    all_f = f_cat + f_seo + f_conv + f_merch
+    cl = similarity.clusters(sim_items) if len(sim_items) >= 2 else []
     with sm() as s:
         s.execute(delete(Finding).where(Finding.run_id == run_id))
         s.execute(delete(ScoreSnapshot).where(ScoreSnapshot.run_id == run_id))
         s.add_all([Finding(store_id=store_id, run_id=run_id, module=f["module"], rule_id=f["rule_id"], rule_version=f["rule_version"], entity_type=f["entity_type"], entity_ref=f["entity_ref"][:600], severity=f["severity"], evidence=f["evidence"]) for f in all_f])
+        s.execute(delete(ProductCluster).where(ProductCluster.run_id == run_id))
+        s.add_all([ProductCluster(store_id=store_id, run_id=run_id, kind=c["kind"], signature=similarity.signature(c), score=c["score"], size=c["size"], products=c["products"]) for c in cl])
         s.add_all([ScoreSnapshot(store_id=store_id, run_id=run_id, module=m, score=sc, detail=d, created=now()) for m, (sc, d) in snaps.items()])
         s.commit()
-    return {"findings": len(all_f), "scores": {m: v[0] for m, v in snaps.items()}}
+    return {"findings": len(all_f), "clusters": len(cl), "scores": {m: v[0] for m, v in snaps.items()}}
