@@ -273,3 +273,9 @@ table { border-collapse:separate; border-spacing:0; } th { color:var(--muted); f
 .mock-filters { display:flex; flex-direction:column; gap:8px; } .mock-filters i { height:12px; border-radius:4px; background:#ccd2dd; }
 .mock-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; } .mock-grid > div, .mock-row > div { position:static !important; display:flex; flex-direction:column; gap:3px; min-width:0; } .mock-grid img, .mock-row img, .mock-grid span, .mock-row span { width:100%; aspect-ratio:1; object-fit:cover; border-radius:6px; background:#dfe3ea; display:block; } .mock-grid small, .mock-row small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#4a5568; }
 .mock-hero { padding:2%; } .mock-hero h4 { margin:0 0 6px; font-size:1.8em; letter-spacing:-.02em; } .mock-row { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; position:static !important; }
+
+/* ---------- tour cursor: glides to the problem, then clicks ---------- */
+.tour-cursor { position:absolute; z-index:6; transform-origin:0 0; pointer-events:none; filter:drop-shadow(0 4px 8px rgba(0,0,0,.45)); transition:left 1.2s cubic-bezier(.65,0,.25,1), top 1.2s cubic-bezier(.65,0,.25,1), transform 1.1s; }
+.tour-click { position:absolute; z-index:5; width:calc(46px * var(--z,1)); height:calc(46px * var(--z,1)); margin:calc(-23px * var(--z,1)) 0 0 calc(-23px * var(--z,1)); border-radius:50%; border:3px solid var(--accent); opacity:0; pointer-events:none; animation:tclick .7s 1.25s ease-out both; }
+@keyframes tclick { 0% { opacity:.95; transform:scale(.3); } 100% { opacity:0; transform:scale(1.8); } }
+@media (prefers-reduced-motion:reduce) { .tour-cursor { transition:none; } .tour-click { animation:none; } }

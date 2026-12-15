@@ -26,7 +26,7 @@ export default function TourPage({ params }: { params: Promise<{ id: string }> }
         if (key && !t.polished) for (let k = 0; k < 8 && live; k++) { await new Promise((r) => setTimeout(r, 1500)); const t2 = await call<Tour>(session.token, `/v1/stores/${id}/walkthrough`).catch(() => null); if (t2?.polished) { if (live) setTour(t2); break; } }
         if (t.capture_available) {                                                                           // screenshots arrive in the background; the tour starts without waiting
           await call(session.token, `/v1/stores/${id}/walkthrough/capture`, { method: "POST" }).catch(() => undefined);
-          setTimeout(async () => { const t2 = await call<Tour>(session.token, `/v1/stores/${id}/walkthrough`).catch(() => null); if (live && t2) setTour(t2); }, 6000);
+          for (let k = 0; k < 8 && live; k++) { await new Promise((r) => setTimeout(r, 4000)); const t2 = await call<Tour>(session.token, `/v1/stores/${id}/walkthrough`).catch(() => null); if (live && t2) { setTour(t2); if (t2.steps.every((x) => x.image)) break; } }
         }
       } catch (e) { if (live) setErr((e as Error).message); }
     })();

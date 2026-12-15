@@ -117,6 +117,10 @@ export function TourPlayer({ steps, imageUrl, audioFor, fixHref, onClose, onShar
           <div className="tour-view">
             <div className="tour-cam" style={cam}>
               {imgs[step.n] ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={imgs[step.n] as string} alt="" className="tour-shot" /> : <Wire kind={step.page_kind} preview={step.preview} />}
+              <span key={`c${step.n}`} className="tour-click" style={{ left: `${(b.x + b.w * 0.55) * 100}%`, top: `${(b.y + b.h * 0.55) * 100}%`, ["--z" as string]: 1 / s }} />
+              <span className="tour-cursor" aria-hidden="true" style={{ left: `${(b.x + b.w * 0.55) * 100}%`, top: `${(b.y + b.h * 0.55) * 100}%`, transform: `scale(${1 / s})` }}>
+                <svg viewBox="0 0 24 24" width="26" height="26"><path d="M4 2l15 9-6.5 1.6L9.2 19z" fill="#fff" stroke="#0b0f17" strokeWidth="1.6" strokeLinejoin="round" /></svg>
+              </span>
               <span key={step.n} className="tour-ring" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }} />
             </div>
             <span className="tour-scan" aria-hidden="true" />

@@ -54,7 +54,9 @@ def capture(url: str, viewport: str = "desktop", roles: list[str] | None = None)
     w, h = VIEWPORTS.get(viewport, VIEWPORTS["desktop"])
     host = urlparse(url).netloc.removeprefix("www.")
     with sync_playwright() as p:
-        b = p.chromium.launch(args=["--no-sandbox"])
+        import os
+        exe = os.environ.get("CONVERTIQ_CHROMIUM_PATH") or None          # optional: a Chromium already on the machine
+        b = p.chromium.launch(args=["--no-sandbox"], executable_path=exe)
         try:
             ctx = b.new_context(viewport={"width": w, "height": h}, user_agent="ConvertIQ-capture/1.0 (+store review)", java_script_enabled=True)
             page = ctx.new_page()
