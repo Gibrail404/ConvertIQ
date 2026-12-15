@@ -75,7 +75,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
       {scanning && st && <ScanStage token={session.token} id={id} host={st.host} run={crawl.data?.run ?? null} auditing={st.audit?.status === "running"} />}
       {finished && !scanning && <p className="callout scan-done" role="status">Scan complete. {crawl.data?.run?.stats.products_read ?? 0} products read{score != null ? `, conversion score ${Math.round(score)}` : ""}. Start with <Link href={`/stores/${id}/opportunities`}>Priorities</Link>.</p>}
       <div className="in-store">{children}</div>
-      <AskDock token={session.token} storeId={id} open={askOpen} prefs={prefs} onClose={() => setAskOpen(false)} />
+      <AskDock token={session.token} storeId={id} open={askOpen} prefs={prefs} hasKey={!!usage.data?.has_key} onClose={() => setAskOpen(false)} />
       {pop && <VoicePopup mode={pop} hasKey={!!usage.data?.has_key} onClose={() => setPop(null)} onStart={(p) => { const m = pop; setPrefs(p); setPop(null); if (m === "tour") router.push(`/stores/${id}/tour`); else setAskOpen(true); }} />}
     </ScanCtx.Provider>
   );

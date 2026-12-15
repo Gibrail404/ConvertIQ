@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
-import type { TourStep } from "@/lib/api";
+import type { TourPreview, TourStep } from "@/lib/api";
 import { Orb, type OrbState } from "@/components/orb";
 import { browserVoice, speechLang, type VoicePrefs } from "@/lib/voice";
 
@@ -16,16 +16,32 @@ const WIRE: Record<string, Record<string, Box>> = {
 const FALLBACK: Box = { x: .05, y: .16, w: .9, h: .7 };
 const boxFor = (s: TourStep): Box => s.box ?? WIRE[s.page_kind]?.[s.role] ?? WIRE.site[s.role] ?? FALLBACK;
 
-function Wire({ kind }: { kind: string }) {
-  const r = (b: Box, k: string, extra = "") => <rect key={k + extra} x={b.x * 640} y={b.y * 400} width={b.w * 640} height={b.h * 400} rx={6} className="wf" />;
-  const m = WIRE[kind] ?? WIRE.site;
+/** The page drawn from the store's own scanned data (real name, photo, price, word count), laid out where the real elements sit, so the ring points at something real. */
+function Wire({ kind, preview }: { kind: string; preview?: TourPreview }) {
+  const m = WIRE[kind] ?? WIRE.site, pr = preview?.product, money = pr?.price == null ? "No price" : `${pr.currency ?? ""} ${pr.price}`.trim();
+  const at = (b: Box): React.CSSProperties => ({ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` });
+  const lines = (n: number) => Array.from({ length: Math.max(2, Math.min(5, Math.round(n / 12))) }, (_, k) => <i key={k} style={{ width: `${96 - (k % 3) * 14}%` }} />);
   return (
-    <svg viewBox="0 0 640 400" className="wire" aria-hidden="true">
-      <rect x="0" y="0" width="640" height="400" className="wf-bg" />
-      {kind === "product" && <>{r(m.image, "i")}{r(m.title, "t")}{r(m.price, "p")}{r(m.description, "d")}{r(m.button, "b")}{r(m.reviews, "r")}{r(m.trust, "s")}<circle cx="140" cy="170" r="46" className="wf-dot" /></>}
-      {kind === "collection" && <>{r(m.filters, "f")}{Array.from({ length: 6 }, (_, i) => <rect key={i} x={142 + (i % 3) * 156} y={70 + Math.floor(i / 3) * 150} width={140} height={136} rx={8} className="wf" />)}</>}
-      {kind === "site" && <>{r(m.header, "h")}{r(m.page, "g")}{r(m.trust, "f")}{Array.from({ length: 4 }, (_, i) => <rect key={i} x={50 + i * 140} y={110} width={120} height={150} rx={8} className="wf" />)}</>}
-    </svg>
+    <div className="mock" aria-hidden="true">
+      <div className="mock-bar"><b>{preview?.store || "Your store"}</b><span>{preview?.host}</span><em>Shop</em><em>Sale</em><em>About</em><em className="grow">Cart</em></div>
+      {kind === "product" && <>
+        <div className="mock-img" style={at(m.image)}>{pr?.image ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={pr.image} alt="" /> : <span className="mock-dot" />}</div>
+        <div className="mock-title" style={at(m.title)}>{pr?.title ?? "Product"}</div>
+        <div className="mock-price" style={at(m.price)}>{money}{pr?.in_stock === false ? <small>Sold out</small> : null}</div>
+        <div className="mock-desc" style={at(m.description)}>{lines(pr?.words ?? 20)}</div>
+        <div className="mock-btn" style={at(m.button)}>Add to cart</div>
+        <div className="mock-rev" style={at(m.reviews)}>Reviews</div>
+        <div className="mock-trust" style={at(m.trust)}>Shipping and returns</div>
+      </>}
+      {kind === "collection" && <>
+        <div className="mock-filters" style={at(m.filters)}><i /><i /><i /><i /></div>
+        <div className="mock-grid" style={at(m.collection)}>{(preview?.grid ?? []).slice(0, 6).map((g, k) => <div key={k}>{g.image ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={g.image} alt="" /> : <span />}<small>{g.title}</small></div>)}</div>
+      </>}
+      {kind === "site" && <>
+        <div className="mock-hero" style={at(m.page)}><h4>{preview?.store || "Your store"}</h4><div className="mock-row">{(preview?.grid ?? []).slice(0, 4).map((g, k) => <div key={k}>{g.image ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={g.image} alt="" /> : <span />}<small>{g.title}</small></div>)}</div></div>
+        <div className="mock-trust" style={at(m.trust)}>Shipping, returns and contact</div>
+      </>}
+    </div>
   );
 }
 
@@ -100,11 +116,11 @@ export function TourPlayer({ steps, imageUrl, audioFor, fixHref, onClose, onShar
         <div className="tour-stage">
           <div className="tour-view">
             <div className="tour-cam" style={cam}>
-              {imgs[step.n] ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={imgs[step.n] as string} alt="" className="tour-shot" /> : <Wire kind={step.page_kind} />}
+              {imgs[step.n] ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={imgs[step.n] as string} alt="" className="tour-shot" /> : <Wire kind={step.page_kind} preview={step.preview} />}
               <span key={step.n} className="tour-ring" style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }} />
             </div>
             <span className="tour-scan" aria-hidden="true" />
-            {!imgs[step.n] && <span className="tour-note">Illustration of the page layout</span>}
+            {!imgs[step.n] && <span className="tour-note">Drawn from your scanned data</span>}
           </div>
           <aside className="tour-say" key={step.n}>
             <div className={`tour-orb ${orb}`}><Orb state={orb} level={level} size={250} /></div>

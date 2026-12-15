@@ -155,3 +155,10 @@ def test_narrator_cannot_use_a_number_no_report_holds(client, user, scanned):
     client.post(f"/v1/stores/{scanned}/walkthrough?polish=true", headers=user)
     got = client.get(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
     assert got["ai"]["accepted"] == 0 and all("4821" not in s["say"] for s in got["steps"])
+
+
+def test_every_step_carries_real_page_content_so_the_stage_is_never_empty(client, user, scanned):
+    w = client.post(f"/v1/stores/{scanned}/walkthrough", headers=user).json()
+    for st in w["steps"]:
+        pv = st["preview"]
+        assert pv["store"] and pv["grid"] and pv["product"]["title"]

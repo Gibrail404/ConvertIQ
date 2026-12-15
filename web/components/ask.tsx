@@ -21,10 +21,10 @@ function recognition(): Rec | null {
 }
 
 /** Side panel: talk or type to the store. The orb shows listening, thinking and speaking; answers come from stored data and are spoken aloud. */
-export function AskDock({ token, storeId, open, prefs, onClose }: { token: string; storeId: string; open: boolean; prefs: VoicePrefs; onClose: () => void }) {
+export function AskDock({ token, storeId, open, prefs, hasKey = false, onClose }: { token: string; storeId: string; open: boolean; prefs: VoicePrefs; hasKey?: boolean; onClose: () => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([]), [text, setText] = useState(""), [state, setState] = useState<OrbState>("idle"), [interim, setInterim] = useState(""), [note, setNote] = useState<string | null>(null);
   const [voice, setVoice] = useState<"browser" | "neural" | "off">("browser"), [opened, setOpened] = useState<CatalogProduct | null>(null);
-  const level = useRef(0), rec = useRef<Rec | null>(null), ctxRef = useRef<{ intent?: string }>({}), endRef = useRef<HTMLDivElement>(null), audio = useRef<HTMLAudioElement | null>(null);
+  const level = useRef(0), stopRef = useRef<(() => void) | null>(null), rec = useRef<Rec | null>(null), ctxRef = useRef<{ intent?: string }>({}), endRef = useRef<HTMLDivElement>(null), audio = useRef<HTMLAudioElement | null>(null);
   const micStream = useRef<MediaStream | null>(null), raf = useRef(0), canListen = typeof window !== "undefined" && !!((window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown }).SpeechRecognition || (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition);
   useEffect(() => { setVoice(prefs.engine); }, [prefs.engine]);
   const lang = prefs.lang;
@@ -63,23 +63,59 @@ export function AskDock({ token, storeId, open, prefs, onClose }: { token: strin
 
   const listen = useCallback(async () => {
     hush();
-    if (state === "listening") { rec.current?.stop(); return; }
-    const r = recognition(); if (r) r.lang = speechLang(lang);
-    if (!r) { setNote("Voice input is not available in this browser. Type your question instead."); return; }
-    rec.current = r; setState("listening"); setInterim(""); setNote(null);
-    try {                                                                    // mic level for the orb; if the browser will not share the mic twice, the orb simulates it
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true }); micStream.current = s;
-      const ac = new AudioContext(), an = ac.createAnalyser(); an.fftSize = 256; ac.createMediaStreamSource(s).connect(an);
-      const buf = new Uint8Array(an.frequencyBinCount);
-      const tick = () => { an.getByteFrequencyData(buf); level.current = Math.min(1, buf.reduce((a, b) => a + b, 0) / buf.length / 90); raf.current = requestAnimationFrame(tick); };
-      tick();
-    } catch { const sim = () => { level.current = 0.25 + Math.random() * 0.4; raf.current = window.setTimeout(sim, 140) as unknown as number; }; sim(); }
-    let finalText = "";
-    r.onresult = (e) => { let t = ""; for (let i = 0; i < e.results.length; i++) { t += e.results[i][0].transcript; if (e.results[i].isFinal) finalText = t; } setInterim(t); };
-    r.onerror = (e) => { stopMic(); setState("idle"); setNote(e.error === "not-allowed" ? "Microphone access was blocked. Allow it in the browser, or type instead." : "I could not hear that. Try again."); };
-    r.onend = () => { stopMic(); clearTimeout(raf.current); if (finalText) void ask(finalText); else setState((s) => (s === "listening" ? "idle" : s)); };
-    try { r.start(); } catch { setState("idle"); }
-  }, [state, hush, stopMic, ask, lang]);
+    if (state === "listening") { rec.current?.stop(); stopRef.current?.(); return; }
+    setInterim(""); setNote(null);
+    const sim = () => { level.current = 0.2 + Math.random() * 0.35; raf.current = window.setTimeout(sim, 140) as unknown as number; };
+    // With a Gemini key: record the question and transcribe it on the server. Works in any browser, including ones without speech recognition.
+    if (hasKey && navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined") {
+      let stream: MediaStream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { setNote("Microphone access was blocked. Allow it in the browser, or type your question."); return; }
+      micStream.current = stream; setState("listening");
+      const chunks: Blob[] = [], mr = new MediaRecorder(stream), ctx = new AudioContext(), an = ctx.createAnalyser(); an.fftSize = 256; ctx.createMediaStreamSource(stream).connect(an);
+      const buf = new Uint8Array(an.frequencyBinCount); let heard = false, lastVoice = 0, t0 = performance.now(), done = false;
+      const finish = () => { if (done) return; done = true; cancelAnimationFrame(raf.current); stopRef.current = null; if (mr.state !== "inactive") mr.stop(); };
+      stopRef.current = finish;
+      const tick = () => {
+        an.getByteFrequencyData(buf); const v = Math.min(1, buf.reduce((a, b) => a + b, 0) / buf.length / 60); level.current = v;
+        const now = performance.now();
+        if (v > 0.14) { heard = true; lastVoice = now; }
+        if (heard && now - lastVoice > 1500) return finish();          // waits for you to finish: 1.5 s of quiet after speech
+        if (!heard && now - t0 > 7000) return finish();                 // or gives up after 7 s of silence
+        if (now - t0 > 15000) return finish();
+        raf.current = requestAnimationFrame(tick);
+      };
+      mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      mr.onstop = async () => {
+        stopMic(); void ctx.close().catch(() => undefined); level.current = 0;
+        if (!heard) { setState("idle"); setNote("I did not hear anything. Tap the mic and speak, then pause when you are done."); return; }
+        setState("thinking"); setInterim("");
+        try {
+          const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+          const b64 = await new Promise<string>((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1] ?? ""); fr.readAsDataURL(blob); });
+          const r = await call<{ text: string }>(token, `/v1/stores/${storeId}/ask/transcribe`, { method: "POST", body: { audio: b64, mime: blob.type || "audio/webm", lang } });
+          if (!r.text.trim()) { setState("idle"); setNote("I could not make out the words. Try again a little closer to the mic."); return; }
+          void ask(r.text);
+        } catch (e) { setState("idle"); setNote((e as Error).message); }
+      };
+      mr.start(250); tick();
+      return;
+    }
+    // Without a key: the browser's own speech recognition, where it exists.
+    const r = recognition();
+    if (!r) { setNote("This browser has no speech recognition. Add your Gemini key in Settings to ask by voice here, or type your question."); return; }
+    r.lang = speechLang(lang); r.continuous = true; rec.current = r; setState("listening"); sim();
+    let finalText = "", failed = false, quiet: ReturnType<typeof setTimeout> | null = null;
+    const bump = (ms: number) => { if (quiet) clearTimeout(quiet); quiet = setTimeout(() => r.stop(), ms); };
+    bump(7000);                                                              // gives up after 7 s if nothing is said
+    r.onresult = (e) => { let t = ""; for (let k = 0; k < e.results.length; k++) { t += e.results[k][0].transcript; if (e.results[k].isFinal) finalText = t; } setInterim(t); finalText = finalText || ""; bump(1800); if (t) finalText = t; };
+    r.onerror = (e) => {
+      failed = true; clearTimeout(raf.current);
+      const m: Record<string, string> = { "not-allowed": "Microphone access was blocked. Allow it in the browser, or type your question.", "service-not-allowed": "Speech recognition is turned off in this browser. Type your question, or add your Gemini key in Settings.", network: "Speech recognition needs an internet connection to the browser's speech service, which is not reachable here. Add your Gemini key in Settings to ask by voice, or type.", "no-speech": "I did not hear anything. Tap the mic and speak.", "audio-capture": "No microphone was found." };
+      setNote(m[e.error] ?? "Voice input did not work here. Type your question, or add your Gemini key in Settings."); setState("idle");
+    };
+    r.onend = () => { if (quiet) clearTimeout(quiet); clearTimeout(raf.current); level.current = 0; if (failed) return; if (finalText.trim()) void ask(finalText); else { setState("idle"); setNote("I did not hear anything. Tap the mic and speak."); } };
+    try { r.start(); } catch { clearTimeout(raf.current); setState("idle"); setNote("Voice input could not start. Type your question."); }
+  }, [state, hush, stopMic, ask, lang, hasKey, token, storeId]);
 
   const cycleVoice = () => { const o: ("browser" | "neural" | "off")[] = ["neural", "browser", "off"]; const n = o[(o.indexOf(voice) + 1) % 3]; setVoice(n); if (n === "off") hush(); };
   if (typeof document === "undefined") return null;

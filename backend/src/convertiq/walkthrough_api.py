@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from . import auth, briefing, capture as capture_mod, walkthrough as wt
 from .config import get_settings
-from .db import Audit, Event, Opportunity, PageCapture, StoreProduct, TtsCache, User, UserSecret, Walkthrough, new_id, now
+from .db import Audit, Event, Opportunity, PageCapture, Store, StoreProduct, TtsCache, User, UserSecret, Walkthrough, new_id, now
 
 SHARE_DAYS = 7
 CAPTURE_MAX_PAGES = 4
@@ -43,12 +43,22 @@ def register(app, ctx: SimpleNamespace) -> None:
                 out[st["page_url"]] = {"capture_id": row.id, "width": row.width, "height": row.height, "elements": row.elements}
         return out
 
+    def preview(s, w: Walkthrough, st: dict[str, Any], store: Store | None) -> dict[str, Any]:
+        """Real content for the page drawing, from the stored scan, so the tour never shows an empty box when there is no screenshot."""
+        def card(p: StoreProduct) -> dict[str, Any]:
+            return {"title": p.title, "price": p.price, "currency": p.currency, "image": p.image, "words": p.description_words, "in_stock": p.in_stock, "images": p.images}
+        base = [StoreProduct.run_id == w.run_id]
+        prods = s.scalars(select(StoreProduct).where(*base).order_by(StoreProduct.title).limit(8)).all()
+        one = s.scalar(select(StoreProduct).where(*base, StoreProduct.url == st["page_url"]).limit(1)) or (prods[0] if prods else None)
+        return {"store": (store.name or store.host) if store else "", "host": store.host if store else "", "product": card(one) if one else None, "grid": [card(p) for p in prods[:6]]}
+
     def view(s, w: Walkthrough) -> dict[str, Any]:
         caps = captures_for(s, w.store_id, w.steps)
+        store = s.get(Store, w.store_id)
         steps = []
         for st in w.steps:
             c = caps.get(st["page_url"])
-            steps.append({**st, "image": bool(c), "box": (c or {}).get("elements", {}).get(st["role"]), "capture_id": (c or {}).get("capture_id")})
+            steps.append({**st, "image": bool(c), "box": (c or {}).get("elements", {}).get(st["role"]), "capture_id": (c or {}).get("capture_id"), "preview": preview(s, w, st, store)})
         return {"id": w.id, "run_id": w.run_id, "polished": w.polished, "ai": w.ai, "steps": steps, "created": w.created.isoformat(),
                 "shared": bool(w.share_token and w.share_expires and w.share_expires > now()), "share_expires": w.share_expires.isoformat() if w.share_expires else None,
                 "capture_available": cfg.capture_enabled and capture_mod.available(), "estimate_polish": wt.estimate_tokens(w.steps)}

@@ -37,6 +37,29 @@ Conversion intelligence and experimentation for online stores. Paste any store l
 - Scaling to more than one API replica: set `CONVERTIQ_REDIS_URL` and rate limits plus live audit traces move to Redis, so every replica agrees. Without it everything stays in memory (one process). If Redis goes down the API keeps serving on per-process state. `GET /ready` is the load-balancer probe (database reachable, Redis state reported). Queue claims use compare-and-set, so many workers never run one job twice. Load test: `PYTHONPATH=src:. python scripts/loadtest.py --stores 50 --workers 1 4`.
 - Safety: SSRF-safe fetcher (public addresses only, redirects re-checked, size and time caps), rate limits, idempotent event ingestion, CORS open only on the public snippet endpoints.
 
+## Agent harness
+The model is never trusted with a number, a link or a write. Every agent in ConvertIQ runs inside the same kind of harness: code decides what the model may see and do, and code checks what comes back.
+
+| Agent | What it does | Where |
+|---|---|---|
+| Audit agent | Plans from the audit facts, reads same-store product pages, drafts recommendations | `agent.py` |
+| Ask agent (voice and text) | Answers questions about the stored scan | `ask.py`, `ask_api.py` |
+| Team briefing (tour narrator) | Turns the specialist reports into spoken lines | `briefing.py`, `walkthrough.py` |
+| Helpers | Hindi translation and speech-to-text, one small call each | `ask.py`, `ask_api.py` |
+
+What the harness contains:
+1. **Router first.** Common questions never reach a model. A pattern router (English and Hindi) maps them to a database query and a template answer: 0 tokens, a few milliseconds. Only what it cannot place goes to the model.
+2. **Tools are allow-listed and read-only.** The model can call `query_products`, `store_facts` and `opportunities` (Ask), or a same-store page reader behind an SSRF-safe fetcher (audit agent). There is no tool that changes a store, and tool results are trimmed (12 rows, no links or ids) before the model sees them.
+3. **A bounded loop.** The model chooses tools, code executes them. Ask allows 3 tool rounds and a 300-token answer; the audit agent has a turn cap and at most 2 repair rounds. A loop that does not finish ends in a fallback, never in a hang.
+4. **Verification in code.** The referee guard rejects any number in a model answer that is not in that question's tool results or the agent reports. Outcome promises ("will boost sales"), links and over-long lines are rejected; for the audit agent an unknown check id or a selector that reaches no visible element on the live page is rejected too. Failures are sent back to the model with the exact reason (audit agent) or replaced by the template text (Ask, tour).
+5. **Reports from specialist agents.** The catalog reader, search auditor, conversion auditor, monitor and tracker each file a short report from stored data. The Ask "full report" and the tour narrator read these, so the voice speaks for the whole team. Real sales and traffic are reported only from tracked events with enough visitors.
+6. **Cache and budgets.** Model answers are cached by (scan, question) and narrations by (scan, language), so the same question costs nothing until the next scan. Per-user rate limits, output caps, and every call metered from the tokens Google reports.
+7. **Honest trace.** Each Ask answer shows which tools ran, how long it took and how many tokens (usually 0). The audit agent saves its step trace.
+8. **Human in the loop.** Agents suggest; a person approves. Nothing is applied to a store by an agent.
+9. **Offline eval harness.** A scripted fake model plays the ways a real one fails (invented numbers, bad selectors, outcome promises, malformed JSON, outages), plus router coverage and the tour narrator. `PYTHONPATH=src python -m evals.run` runs it with no key and it is part of `pytest`.
+
+Not covered by the harness or its evals: how good a real model's wording is, and the quality of the neural Gemini voice. Those need a live key and a person listening.
+
 ## Run locally
 ```bash
 cd backend && uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[dev]"

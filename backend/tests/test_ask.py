@@ -168,3 +168,20 @@ def test_translation_that_changes_a_number_is_dropped(client, user, scanned):
     client.app.state.llm_override = lambda c, t, s: {"candidates": [{"content": {"parts": [{"text": json.dumps({"answer": "आपका स्कोर 99 है", "say": "आपका स्कोर 99 है"}, ensure_ascii=False)}]}}]}
     r = A(client, user, scanned, "what is my score", lang="hi")
     assert r["lang"] == "en" and "99" not in r["answer"]
+
+
+def test_voice_question_is_transcribed_on_the_owners_key(client, user, scanned):
+    _with_key(client, user)
+    seen = {}
+
+    def llm(contents, tools, system):
+        seen["parts"] = contents[0]["parts"]
+        return {"candidates": [{"content": {"parts": [{"text": "which products are out of stock"}]}}], "usageMetadata": {"promptTokenCount": 60, "candidatesTokenCount": 8}}
+    client.app.state.llm_override = llm
+    r = client.post(f"/v1/stores/{scanned}/ask/transcribe", json={"audio": "AAAA", "mime": "audio/webm"}, headers=user)
+    assert r.status_code == 200 and r.json()["text"] == "which products are out of stock" and "inlineData" in seen["parts"][0]
+    assert client.post(f"/v1/stores/{scanned}/ask/transcribe", json={"audio": "AAAA", "mime": "text/plain"}, headers=user).status_code == 422
+
+
+def test_transcribe_needs_a_key(client, user, scanned):
+    assert client.post(f"/v1/stores/{scanned}/ask/transcribe", json={"audio": "AAAA", "mime": "audio/webm"}, headers=user).status_code == 409

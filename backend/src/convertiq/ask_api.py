@@ -97,6 +97,29 @@ def register(app, ctx: SimpleNamespace) -> None:
         return {"id": aid, "answer": res["answer"], "say": res.get("say") or res["answer"], "cards": res.get("cards", []), "actions": res.get("actions", []), "source": source, "intent": res.get("intent"), "lang": spoken,
                 "tools": res.get("tools", []), "ai": res.get("ai") or {"calls": 0, "prompt_tokens": 0, "output_tokens": 0}, "ms": round((time.perf_counter() - t0) * 1000)}
 
+    @app.post("/v1/stores/{store_id}/ask/transcribe")
+    def transcribe(store_id: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        """Speech to text for browsers whose own speech recognition is missing or offline. One small Gemini call on the owner's key; the audio is not stored."""
+        own_store(store_id, user, s)
+        data, mime = str(body.get("audio", "")), str(body.get("mime", "audio/webm"))[:40]
+        if not data or len(data) > 2_000_000 or not mime.startswith("audio/"):
+            raise HTTPException(422, "Send a short recording.")
+        if not ctx.limiter.allow("stt:" + user.id, 60, 3600):
+            raise HTTPException(429, "Too many voice questions in an hour. Type this one.")
+        llm, calls = ctx.llm_for(s, user.id)
+        if llm is None:
+            raise HTTPException(409, "Add your Gemini key in Settings to ask by voice in this browser.")
+        hint = "Hindi (Devanagari) or English" if body.get("lang") == "hi" else "English"
+        try:
+            out = llm([{"role": "user", "parts": [{"inlineData": {"mimeType": mime, "data": data}}, {"text": f"Transcribe this short spoken question about an online store, in {hint}. Reply with only the words spoken. If there is no speech, reply with an empty string."}]}], None,
+                      "You are a speech-to-text engine. Output only the transcript.")
+            text = "".join(p.get("text", "") for p in (out.get("candidates") or [{}])[0].get("content", {}).get("parts", [])).strip().strip('"')[:400]
+        except Exception:
+            raise HTTPException(502, "I could not understand the recording. Try again or type.") from None
+        ctx.record_calls(s, user.id, calls)
+        s.commit()
+        return {"text": text}
+
     @app.post("/v1/stores/{store_id}/ask/audio")
     def ask_audio(store_id: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
         """Neural voice for one stored answer. Only text we produced is ever spoken, cached by text so the same sentence is made once."""

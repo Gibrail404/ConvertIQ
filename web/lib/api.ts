@@ -123,7 +123,8 @@ export type CompetitorT = { id: string; host: string; last_status: string; last_
 export type PortfolioT = { stores: { id: string; name: string; host: string; platform: string; last_read: string | null; scores: Record<string, number | null>; open_opportunities: number; top_opportunity: string | null; unread_alerts: number }[] };
 
 
-export type TourStep = { n: number; key: string; agent?: string; page_kind: string; page_url: string; role: string; say: string; why: string; image: boolean; box?: { x: number; y: number; w: number; h: number } | null; capture_id?: string | null; fix?: { opportunity_id: string | null; title: string; effort: number; severity: string } | null };
+export type TourPreview = { store: string; host: string; product: { title: string; price: number | null; currency: string | null; image: string | null; words: number; in_stock: boolean | null; images: number } | null; grid: { title: string; price: number | null; currency: string | null; image: string | null }[] };
+export type TourStep = { preview?: TourPreview; n: number; key: string; agent?: string; page_kind: string; page_url: string; role: string; say: string; why: string; image: boolean; box?: { x: number; y: number; w: number; h: number } | null; capture_id?: string | null; fix?: { opportunity_id: string | null; title: string; effort: number; severity: string } | null };
 export type Tour = { id: string; polished: boolean; ai: { calls?: number; accepted?: number; prompt_tokens?: number; output_tokens?: number }; steps: TourStep[]; shared: boolean; share_expires: string | null; capture_available: boolean; estimate_polish: { calls: number; prompt_tokens: number; output_tokens: number } };
 
 export type AskCard = { type: "products"; items: CatalogProduct[] } | { type: "priorities"; items: { id: string; key: string; title: string; severity: string; affected: number; of_total: number; effort: number; action: string }[] };
