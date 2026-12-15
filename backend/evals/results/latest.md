@@ -55,7 +55,18 @@ A scripted model plays every way a real model fails. The agent loop (tool use, v
 | answer is not JSON | a malformed answer ends cleanly and the rule-based suggestions stand | pass | 5 |
 | model API fails | a provider outage must not crash the audit | pass | 2 |
 
+## 3. Crawler extraction accuracy
+
+Synthetic stores that behave like Shopify and WooCommerce public catalogs, with known contents (600 products over several pages, 7 collections). Scored: did the crawl read every product, price, stock flag and collection membership?
+
+| Store | Status | Products | Prices right | Stock right | Collections | Membership precision / recall | Requests |
+|---|---|---|---|---|---|---|---|
+| shopify-like (600 products, 7 collections) | done | 600 of 600 | 100.0% | 100.0% | 7 of 7 | 100.0% / 100.0% | 14 |
+| woocommerce-like (600 products, 7 categories) | done | 600 of 600 | 100.0% | 100.0% | 7 of 7 | 100.0% / 100.0% | 10 |
+
+Behaviour tests (in `tests/test_crawl_queue.py`, run by pytest): robots.txt disallow-all means zero requests beyond robots.txt; a blocked path is skipped while the rest is read; a robots.txt server error stops the crawl (RFC 9309); a spent time budget gives a partial run; running a stage twice creates no duplicates; a failing job retries with backoff then dies with its error kept; an abandoned job is taken over after its lease; the same job key is queued once.
+
 ## What this does not measure
 
-- Wording quality or business impact of a real model's recommendations. Run `--live` with a Gemini key for a model-in-the-loop sample.
-- Real stores: the fixtures are synthetic. The platform compatibility run (`scripts/compat.py`) covers real public stores.
+- Wording quality or business impact of a real model's recommendations. That needs a live model and human judgement; it is not measured here.
+- Real stores: the fixtures are synthetic and written by the same author as the audit, so a perfect score here shows the rules do what they say and guards against regressions, not that they generalise. The platform compatibility run (`scripts/compat.py`) covers real public stores.

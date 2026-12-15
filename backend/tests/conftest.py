@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["CONVERTIQ_ALLOW_PRIVATE_FETCH"] = "1"
+os.environ["CONVERTIQ_WORKER"] = "inline"
+os.environ["CONVERTIQ_CRAWL_DELAY"] = "0"
 os.environ["CONVERTIQ_CORS_ORIGINS"] = "http://localhost:3000"
 
 import pytest

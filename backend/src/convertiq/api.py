@@ -16,11 +16,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import agent as agent_mod, preview as preview_mod, auth, connectors, referee, stats
+from . import agent as agent_mod, crawl as crawl_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
-from .db import Audit, Event, Experiment, GeminiUsage, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
+from .db import Audit, CrawlRun, Event, StoreCollection, StoreEdge, StorePage, StoreProduct, Experiment, GeminiUsage, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
 from .safefetch import FetchError
 
 PUBLIC_PREFIXES = ("/v1/collect", "/v1/assign", "/v1/snippet.js")
@@ -91,6 +91,7 @@ def create_app() -> FastAPI:
     engine = make_engine(cfg.database_url)
     SessionLocal = make_sessionmaker(engine)
     limiter = Limiter()
+    worker = queue_mod.Worker(SessionLocal, {})
     app = FastAPI(title="ConvertIQ API", version="0.2.0")
 
     # ---------- CORS: public collection endpoints are open to any store; everything else only to our own web app ----------
@@ -248,6 +249,7 @@ def create_app() -> FastAPI:
                 "audit": ({"id": a.id, "status": a.status, "score": a.score, "created": a.created.isoformat(), "error": a.error} if a else None)}
 
     app.state.llm_override = None
+    app.state.worker = worker
     app.state.live_traces = {}            # audit id -> the step list of an audit that is running right now (single process; finished traces live in the audit result)
     app.state.key_check = None            # tests replace these; by default a key is checked against Google itself
     app.state.live_check = None
@@ -340,6 +342,15 @@ def create_app() -> FastAPI:
             app.state.live_traces.pop(audit_id, None)
             s.close()
 
+    def submit(bg: BackgroundTasks, kind: str, payload: dict[str, Any], key: str) -> None:
+        """Queue a durable job. In tests (inline) it also runs right after the response; otherwise a worker thread or process picks it up."""
+        with SessionLocal() as qs:
+            queue_mod.enqueue(qs, kind, payload, key)
+        if cfg.worker_mode == "inline":
+            bg.add_task(worker.drain)
+        else:
+            worker.wake.set()
+
     @app.post("/v1/stores", status_code=201)
     def add_store(body: StoreIn, bg: BackgroundTasks, request: Request, s=Depends(db), user: User = Depends(current_user)):
         if not limiter.allow("audit:" + user.id, 30, 3600):
@@ -359,7 +370,7 @@ def create_app() -> FastAPI:
         s.flush()          # parent row first: Postgres enforces the foreign key, SQLite does not
         s.add(a)
         s.commit()
-        bg.add_task(do_audit, st.id, a.id)
+        submit(bg, "audit", {"store_id": st.id, "audit_id": a.id}, f"audit:{a.id}")
         return store_out(st, s)
 
     @app.get("/v1/stores")
@@ -387,7 +398,7 @@ def create_app() -> FastAPI:
         a = Audit(id=new_id("au"), store_id=st.id)
         s.add(a)
         s.commit()
-        bg.add_task(do_audit, st.id, a.id)
+        submit(bg, "audit", {"store_id": st.id, "audit_id": a.id}, f"audit:{a.id}")
         return {"audit_id": a.id}
 
     @app.get("/v1/stores/{store_id}/audit")
@@ -409,6 +420,124 @@ def create_app() -> FastAPI:
         if live is not None:
             return {"audit_id": a.id, "running": True, "steps": list(live)}
         return {"audit_id": a.id, "running": a.status == "running", "steps": ((a.result or {}).get("agent") or {}).get("trace", [])}
+
+    # ---------- store graph: crawl, catalog, collections ----------
+    def run_out(r: CrawlRun) -> dict[str, Any]:
+        return {"id": r.id, "status": r.status, "stage": r.stage, "created": r.created.isoformat(), "started": r.started.isoformat() if r.started else None,
+                "finished": r.finished.isoformat() if r.finished else None, "stats": r.stats or {}, "error": r.error}
+
+    def readable_run(s, store_id: str) -> CrawlRun | None:
+        return s.scalar(select(CrawlRun).where(CrawlRun.store_id == store_id, CrawlRun.status.in_(["done", "partial"])).order_by(CrawlRun.created.desc()).limit(1))
+
+    @app.post("/v1/stores/{store_id}/crawl", status_code=202)
+    def start_crawl(store_id: str, bg: BackgroundTasks, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        active = s.scalar(select(CrawlRun).where(CrawlRun.store_id == st.id, CrawlRun.status.in_(["queued", "running"])).order_by(CrawlRun.created.desc()).limit(1))
+        if active and (now() - active.created).total_seconds() < 1800:
+            return {"run_id": active.id, "already_running": True}
+        if not limiter.allow("crawl:" + user.id, 12, 3600):
+            raise HTTPException(429, "You have started many crawls this hour. Try again later.")
+        run = CrawlRun(id=new_id("cr"), store_id=st.id)
+        s.add(run)
+        s.commit()
+        submit(bg, "crawl", {"run_id": run.id}, f"crawl:{run.id}")
+        return {"run_id": run.id, "already_running": False}
+
+    @app.get("/v1/stores/{store_id}/crawl")
+    def latest_crawl(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        r = s.scalar(select(CrawlRun).where(CrawlRun.store_id == st.id).order_by(CrawlRun.created.desc()).limit(1))
+        return {"run": run_out(r) if r else None}
+
+    def issues(p: StoreProduct) -> list[str]:
+        """What is plainly visible in the catalog data. Observed facts, not scores."""
+        out = []
+        if p.price is None:
+            out.append("no_price")
+        if p.description_words < 30:
+            out.append("thin_description")
+        if p.images < 3:
+            out.append("few_images")
+        if p.in_stock is False:
+            out.append("out_of_stock")
+        return out
+
+    @app.get("/v1/stores/{store_id}/products")
+    def store_products(store_id: str, q: str = "", issue: str = "", sort: str = "title", limit: int = 50, offset: int = 0, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            return {"run_id": None, "total": 0, "items": []}
+        cond = [StoreProduct.run_id == run.id]
+        if q.strip():
+            cond.append(StoreProduct.title.ilike(f"%{q.strip()[:80]}%"))
+        if issue == "no_price":
+            cond.append(StoreProduct.price.is_(None))
+        elif issue == "thin_description":
+            cond.append(StoreProduct.description_words < 30)
+        elif issue == "few_images":
+            cond.append(StoreProduct.images < 3)
+        elif issue == "out_of_stock":
+            cond.append(StoreProduct.in_stock.is_(False))
+        order = {"price": StoreProduct.price.asc(), "-price": StoreProduct.price.desc(), "words": StoreProduct.description_words.asc()}.get(sort, StoreProduct.title.asc())
+        total = s.scalar(select(func.count()).select_from(StoreProduct).where(*cond)) or 0
+        rows = s.scalars(select(StoreProduct).where(*cond).order_by(order, StoreProduct.id).limit(max(1, min(limit, 100))).offset(max(0, offset))).all()
+        return {"run_id": run.id, "total": total, "items": [{"id": p.id, "title": p.title, "url": p.url, "price": p.price, "currency": p.currency, "in_stock": p.in_stock, "images": p.images, "image": p.image,
+                                                             "variants": p.variants, "description_words": p.description_words, "vendor": p.vendor, "product_type": p.product_type,
+                                                             "attributes": p.attributes, "issues": issues(p)} for p in rows]}
+
+    @app.get("/v1/stores/{store_id}/collections")
+    def store_collections(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            return {"run_id": None, "items": [], "membership_partial": False}
+        rows = s.scalars(select(StoreCollection).where(StoreCollection.run_id == run.id).order_by(StoreCollection.declared_count.desc().nullslast(), StoreCollection.title)).all()
+        return {"run_id": run.id, "membership_partial": bool((run.stats or {}).get("membership_partial")),
+                "items": [{"handle": c.handle, "title": c.title, "url": c.url, "declared_count": c.declared_count, "read_count": c.read_count, "source": c.source} for c in rows]}
+
+    @app.get("/v1/stores/{store_id}/collections/{handle}/products")
+    def collection_products(store_id: str, handle: str, limit: int = 100, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            raise HTTPException(404, "No crawl yet.")
+        urls = s.scalars(select(StoreEdge.dst).where(StoreEdge.run_id == run.id, StoreEdge.src == handle).limit(max(1, min(limit, 250)))).all()
+        rows = s.scalars(select(StoreProduct).where(StoreProduct.run_id == run.id, StoreProduct.url.in_(urls))).all() if urls else []
+        return {"handle": handle, "items": [{"title": p.title, "url": p.url, "price": p.price, "currency": p.currency, "in_stock": p.in_stock, "image": p.image} for p in rows]}
+
+    @app.get("/v1/stores/{store_id}/profile")
+    def store_profile(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            return {"store": {"id": st.id, "name": st.name or st.host, "host": st.host, "platform": st.platform}, "crawl": None}
+        rows = s.execute(select(StoreProduct.price, StoreProduct.currency, StoreProduct.in_stock, StoreProduct.vendor, StoreProduct.product_type, StoreProduct.description_words, StoreProduct.images).where(StoreProduct.run_id == run.id)).all()
+        prices = sorted(r[0] for r in rows if r[0] is not None)
+
+        def top(i: int, n: int = 5):
+            c: dict[str, int] = {}
+            for r in rows:
+                if r[i]:
+                    c[r[i]] = c.get(r[i], 0) + 1
+            return [{"name": k, "count": v} for k, v in sorted(c.items(), key=lambda kv: -kv[1])[:n]]
+        cur: dict[str, int] = {}
+        for r in rows:
+            if r[1]:
+                cur[r[1]] = cur.get(r[1], 0) + 1
+        known_stock = [r[2] for r in rows if r[2] is not None]
+        bands = [0, 25, 50, 100, 250, 500, 1000]
+        price_bands = [{"from": lo, "to": hi, "count": sum(1 for x in prices if lo <= x < (hi if hi is not None else float("inf")))} for lo, hi in zip(bands, bands[1:] + [None])]
+        return {"store": {"id": st.id, "name": st.name or st.host, "host": st.host, "platform": st.platform},
+                "crawl": run_out(run),
+                "catalog": {"products": len(rows), "collections": s.scalar(select(func.count()).select_from(StoreCollection).where(StoreCollection.run_id == run.id)) or 0,
+                            "with_price": len(prices), "price_min": prices[0] if prices else None, "price_median": prices[len(prices) // 2] if prices else None, "price_max": prices[-1] if prices else None,
+                            "currency": max(cur, key=cur.get) if cur else None, "in_stock_share": (sum(1 for x in known_stock if x) / len(known_stock)) if known_stock else None,
+                            "thin_descriptions": sum(1 for r in rows if r[5] < 30), "few_images": sum(1 for r in rows if r[6] < 3),
+                            "vendors": top(3), "types": top(4), "price_bands": price_bands},
+                "coverage": {"products_read": len(rows), "products_declared": (run.stats or {}).get("products_declared"), "source": (run.stats or {}).get("catalog_source"),
+                             "membership_partial": bool((run.stats or {}).get("membership_partial")), "stopped_at_time_budget": bool((run.stats or {}).get("budget_hit")),
+                             "robots": (run.stats or {}).get("robots"), "pages_discovered": (run.stats or {}).get("pages_discovered")}}
 
     # ---------- connectors (read only) ----------
     def run_connector(st: Store) -> dict[str, Any]:
@@ -688,4 +817,15 @@ def create_app() -> FastAPI:
                 "experiments": {"running": sum(1 for e in exps if e.status == "running"), "total": len(exps), "recent": [exp_out(s, e) for e in exps[:5]]},
                 "audits": [{"store_id": st.id, "name": st.name or st.host, "platform": st.platform, "score": a.score if a else None, "top_issues": (a.result or {}).get("recommendations", [])[:3] if a else []} for st, a in audits]}
 
+    worker.handlers["audit"] = lambda payload, ctx: do_audit(payload["store_id"], payload["audit_id"])
+    worker.handlers["crawl"] = crawl_mod.run_crawl
+    if cfg.worker_mode == "embedded":
+        app.state.worker_stop = queue_mod.start_embedded(worker)
     return app
+
+
+def build_worker() -> queue_mod.Worker:
+    """For `python -m convertiq.worker`: the same handlers as the API, with the embedded thread switched off."""
+    import os
+    os.environ["CONVERTIQ_WORKER"] = "off"
+    return create_app().state.worker

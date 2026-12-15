@@ -27,6 +27,8 @@ Conversion intelligence and experimentation for online stores. Paste any store l
 - `backend/` Python 3.12, FastAPI, SQLAlchemy (PostgreSQL in production, SQLite locally), httpx, BeautifulSoup. Dockerfile for Railway.
 - `web/` Next.js (App Router), TypeScript strict, plain CSS tokens, hand-built SVG charts. For Vercel.
 - Multi-tenant: email and password accounts (scrypt), hashed session tokens, every store scoped to its owner.
+- Background work runs on a durable job queue kept in the database (`queue.py`): audits and crawls survive a deploy, failed jobs retry with backoff, an abandoned job is taken over after its lease. `CONVERTIQ_WORKER=embedded` (default) runs the worker as a thread in the API; set `off` on the API and run `python -m convertiq.worker` as its own service when load needs it. Design notes: `docs/adr/0001-queue-graph-crawl.md`.
+- Store crawler (`crawl.py`, Phase 1 of `docs/MASTER_PLAN.md`): reads robots.txt first, waits between requests to the same host (`CONVERTIQ_CRAWL_DELAY`), reads the whole public catalog (Shopify products.json, WooCommerce Store API, schema.org fallback), collections and which product is in which collection, and saves them as tables (`store_products`, `store_collections`, `store_edges`). API: `POST/GET /v1/stores/{id}/crawl`, `/products`, `/collections`, `/profile`.
 - Safety: SSRF-safe fetcher (public addresses only, redirects re-checked, size and time caps), rate limits, idempotent event ingestion, CORS open only on the public snippet endpoints.
 
 ## Run locally

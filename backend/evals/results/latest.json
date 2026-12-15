@@ -191,5 +191,43 @@
     "recs": 0
    }
   ]
+ },
+ "crawl": {
+  "shopify-like (600 products, 7 collections)": {
+   "status": "done",
+   "products_found": 600,
+   "products_expected": 600,
+   "product_recall": 1.0,
+   "extra_products": 0,
+   "price_accuracy": 1.0,
+   "stock_accuracy": 1.0,
+   "collections_found": 7,
+   "collections_expected": 7,
+   "membership_precision": 1.0,
+   "membership_recall": 1.0,
+   "pages": {
+    "collection": 7,
+    "policy": 1,
+    "product": 600
+   },
+   "requests": 14
+  },
+  "woocommerce-like (600 products, 7 categories)": {
+   "status": "done",
+   "products_found": 600,
+   "products_expected": 600,
+   "product_recall": 1.0,
+   "extra_products": 0,
+   "price_accuracy": 1.0,
+   "stock_accuracy": 1.0,
+   "collections_found": 7,
+   "collections_expected": 7,
+   "membership_precision": 1.0,
+   "membership_recall": 1.0,
+   "pages": {
+    "product": 50
+   },
+   "requests": 10
+  }
  }
 }

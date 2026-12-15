@@ -26,6 +26,8 @@ class Settings:
     gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", ""))
     gemini_model: str = field(default_factory=lambda: os.getenv("CONVERTIQ_GEMINI_MODEL", "gemini-3.5-flash"))
     allow_private_fetch: bool = field(default_factory=lambda: os.getenv("CONVERTIQ_ALLOW_PRIVATE_FETCH", "") == "1")   # tests and local dev only
+    worker_mode: str = field(default_factory=lambda: os.getenv("CONVERTIQ_WORKER", "embedded"))      # inline (tests) | embedded (thread in the API) | off (a separate worker service)
+    crawl_delay: float = field(default_factory=lambda: float(os.getenv("CONVERTIQ_CRAWL_DELAY", "0.25")))      # seconds between two requests to the same store
     session_days: int = 14
 
 

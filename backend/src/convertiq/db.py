@@ -169,3 +169,93 @@ class GeminiUsage(Base):
     reason: Mapped[str] = mapped_column(String(220), default="")
     daily: Mapped[bool] = mapped_column(Boolean, default=False)
     retry_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Job(Base):
+    """A durable background job. Claimed with a lock and a lease; a crashed worker's job is reclaimed after the lease."""
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    key: Mapped[str] = mapped_column(String(120), unique=True)           # idempotency: the same key is never queued twice
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(10), default="queued", index=True)     # queued | running | done | dead
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    run_after: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    locked_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    locked_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    finished: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class CrawlRun(Base):
+    __tablename__ = "crawl_runs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="queued")     # queued | running | done | partial | blocked | failed
+    stage: Mapped[str] = mapped_column(String(16), default="")
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+    started: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    finished: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class StorePage(Base):
+    """A URL found for the store (from the sitemap), typed by what it looks like."""
+    __tablename__ = "store_pages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"))
+    url: Mapped[str] = mapped_column(String(600))
+    type: Mapped[str] = mapped_column(String(12), default="other")     # product | collection | policy | other
+    __table_args__ = (UniqueConstraint("run_id", "url", name="uq_page_run_url"), Index("ix_page_store_run_type", "store_id", "run_id", "type"))
+
+
+class StoreProduct(Base):
+    __tablename__ = "store_products"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"))
+    handle: Mapped[str] = mapped_column(String(300), default="")
+    url: Mapped[str] = mapped_column(String(600))
+    title: Mapped[str] = mapped_column(String(500), default="")
+    price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    in_stock: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    images: Mapped[int] = mapped_column(Integer, default=0)
+    image: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    variants: Mapped[int] = mapped_column(Integer, default=1)
+    description_words: Mapped[int] = mapped_column(Integer, default=0)
+    vendor: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    product_type: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    attributes: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    source: Mapped[str] = mapped_column(String(40), default="")
+    __table_args__ = (UniqueConstraint("run_id", "url", name="uq_product_run_url"), Index("ix_product_store_run", "store_id", "run_id"))
+
+
+class StoreCollection(Base):
+    __tablename__ = "store_collections"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"))
+    handle: Mapped[str] = mapped_column(String(300))
+    url: Mapped[str] = mapped_column(String(600), default="")
+    title: Mapped[str] = mapped_column(String(300), default="")
+    declared_count: Mapped[int | None] = mapped_column(Integer, nullable=True)      # what the store says it holds
+    read_count: Mapped[int] = mapped_column(Integer, default=0)                      # members we actually read
+    source: Mapped[str] = mapped_column(String(40), default="")
+    __table_args__ = (UniqueConstraint("run_id", "handle", name="uq_collection_run_handle"), Index("ix_collection_store_run", "store_id", "run_id"))
+
+
+class StoreEdge(Base):
+    """Typed link between two things in the store graph. Today: a product belongs to a collection."""
+    __tablename__ = "store_edges"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"))
+    run_id: Mapped[str] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"))
+    rel: Mapped[str] = mapped_column(String(20))
+    src: Mapped[str] = mapped_column(String(300))       # collection handle
+    dst: Mapped[str] = mapped_column(String(600))       # product url
+    __table_args__ = (UniqueConstraint("run_id", "rel", "src", "dst", name="uq_edge"), Index("ix_edge_store_run", "store_id", "run_id"))
