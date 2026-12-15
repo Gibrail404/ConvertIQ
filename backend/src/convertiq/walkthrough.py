@@ -45,6 +45,7 @@ STEP_TEMPLATES: dict[str, tuple[str, str, str, str]] = {
     "conv_cta": ("product", "button", "On {affected} of {of_total} product pages the add to cart button is hard to find.", "If the button is hard to find, fewer people add to cart."),
     "conv_site": ("site", "header", "Site-wide basics fail: {affected} of them, such as security or phone layout.", "Basics affect every visitor on every page."),
     "conv_policy": ("site", "trust", "Shipping and returns pages are missing.", "Shoppers want to know the terms before paying."),
+    "duplicates": ("collection", "collection", "{affected} of {of_total} products sit in groups that may be duplicates, and are worth a review.", "Duplicates can split attention and search ranking; some groups are just variants."),
     "collections": ("collection", "collection", "{affected} collections are empty, thin or mostly sold out.", "Visitors land there and find little to buy."),
     "collection_nav": ("collection", "filters", "{affected} large collections have no filters or sorting.", "Without filters shoppers scroll or leave."),
     "collection_mix": ("collection", "collection", "{affected} collections are lopsided in brand or price.", "Uneven collections hide good products."),
@@ -67,13 +68,14 @@ HI: dict[str, str] = {
     "conv_cta": "{of_total} में से {affected} प्रोडक्ट पेजों पर ऐड टू कार्ट बटन ढूँढना मुश्किल है।",
     "conv_site": "पूरी साइट की बुनियादी चीज़ें {affected} जगह फ़ेल हैं, जैसे सिक्योरिटी या फ़ोन पर लेआउट।",
     "conv_policy": "शिपिंग और रिटर्न के पेज गायब हैं।",
+    "duplicates": "{of_total} में से {affected} प्रोडक्ट ऐसे ग्रुप में हैं जो डुप्लिकेट हो सकते हैं, इन्हें जाँचना चाहिए।",
     "collections": "{affected} कलेक्शन खाली, पतले या ज़्यादातर स्टॉक से बाहर हैं।",
     "collection_nav": "{affected} बड़े कलेक्शन में फ़िल्टर या सॉर्ट नहीं है।",
     "collection_mix": "{affected} कलेक्शन ब्रांड या कीमत में एकतरफ़ा हैं।",
 }
 HI_FALLBACK = "{of_total} में से {affected} आइटम प्रभावित हैं।"
 # which specialist produced the finding (shown to the owner and given to the narrator, so the briefing reads as a team report)
-AGENT_OF = {**{k: "Catalog reader" for k in ("prices", "descriptions", "images", "titles", "brand_type", "stock", "collections", "collection_nav", "collection_mix")},
+AGENT_OF = {**{k: "Catalog reader" for k in ("duplicates", "prices", "descriptions", "images", "titles", "brand_type", "stock", "collections", "collection_nav", "collection_mix")},
             **{k: "Search auditor" for k in ("page_errors", "titles_meta", "headings", "canonicals", "indexing", "structured_data")},
             **{k: "Conversion auditor" for k in ("conv_trust", "conv_content", "conv_cta", "conv_site", "conv_policy")}}
 FALLBACK = ("site", "page", "{affected} of {of_total} items are affected.", "Open the priority for details.")

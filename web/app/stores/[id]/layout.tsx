@@ -61,7 +61,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
           {score != null && <span className={`scorepill ${tone}`} title="Latest conversion score out of 100"><i />{Math.round(score)}<small className="muted">/100</small></span>}
           {scanning && <span className="scanning" role="status"><span className="spinner" aria-hidden="true" />Scanning</span>}
           <button type="button" className="btn ask-btn" onClick={() => setPop("ask")} title="Press / to ask"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>Ask</button>
-          {score != null && !scanning && <button type="button" className="btn tour-btn" onClick={() => setPop("tour")}>Walk me through it</button>}
+          {(score != null || crawl.data?.run?.status === "done" || crawl.data?.run?.status === "partial") && !scanning && <button type="button" className="btn tour-btn" onClick={() => setPop("tour")}>Walk me through it</button>}
           <button type="button" className="btn primary" onClick={scan} disabled={scanning}>{scanning ? "Scanning…" : "Scan store"}</button>
         </div>
         <nav className="storetabs" aria-label="Store sections">

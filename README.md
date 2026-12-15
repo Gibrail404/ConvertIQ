@@ -4,9 +4,9 @@ Conversion intelligence and experimentation for online stores. Paste any store l
 
 **Live:** [web app](https://convert-iq-six.vercel.app) · [API](https://convertiq-production.up.railway.app/health)
 
-![The app in motion: the dashboard, a store's overview with its score and priorities, the product cards with a hover detail card, the annotated anatomy of one product, the ranked priorities and the suggested tests](docs/figures/demo.gif)
+![The app in motion on a live Shopify store (207 products read from its public catalog): the dashboard, a store's overview with its score and priorities, the product cards with a hover detail card, the annotated anatomy of one product, the ranked priorities and the suggested tests](docs/figures/demo.gif)
 
-![The voice agent: a language and voice popup (English or Hindi, Gemini female voices), a Siri-style orb that listens, thinks and speaks, a spoken answer to "which products are out of stock?" with the real product cards and the fix, then the spoken walkthrough where the agents of the team report in turn](docs/figures/voice.gif)
+![The voice agent on the same live store, with real product photos: a language and voice popup (English or Hindi, Gemini female voices), a Siri-style orb that listens, thinks and speaks, a spoken answer to "which products are out of stock?" with the real product cards and the fix, then the spoken walkthrough: real screenshots of the store's own pages, a cursor that glides to each problem and clicks, and the agents of the team reporting in turn](docs/figures/voice.gif)
 
 **Core rule:** the language model never computes or invents a number. Audit and statistics code produce every figure. Verdict text is a template filled from those figures, and a guard rejects any number that does not trace back to them.
 
