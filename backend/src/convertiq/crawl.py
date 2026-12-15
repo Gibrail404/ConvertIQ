@@ -352,12 +352,12 @@ def run_crawl(payload: dict[str, Any], ctx) -> None:
             raise Blocked("The store's robots.txt asks crawlers to stay out, so ConvertIQ did not crawl it.")
         budget_hit = False
         try:
-            _stage(ctx, run_id, "pages")
+            _stage(ctx, run_id, "pages", stats)
             pages = discover(c)
             with ctx.sm() as s:
                 _replace(s, StorePage, run_id, [StorePage(store_id=store_id, run_id=run_id, url=u[:600], type=t) for u, t in pages])
             stats["pages_discovered"] = {t: sum(1 for _, x in pages if x == t) for t in ("product", "collection", "policy", "other")}
-            _stage(ctx, run_id, "catalog")
+            _stage(ctx, run_id, "catalog", stats)
             products, source, declared = read_catalog(c, [u for u, t in pages if t == "product"])
             seen: set[str] = set()
             rows = []
@@ -372,7 +372,7 @@ def run_crawl(payload: dict[str, Any], ctx) -> None:
             with ctx.sm() as s:
                 _replace(s, StoreProduct, run_id, rows)
             stats.update(catalog_source=source, products_read=len(rows), products_declared=declared)
-            _stage(ctx, run_id, "collections")
+            _stage(ctx, run_id, "collections", stats)
             cols, edges, partial = read_collections(c, products, source, pages)
             with ctx.sm() as s:
                 counts: dict[str, int] = {}
@@ -382,7 +382,7 @@ def run_crawl(payload: dict[str, Any], ctx) -> None:
                                                                       read_count=counts.get(x["handle"], 0), source=x["source"][:40]) for x in cols])
                 _replace(s, StoreEdge, run_id, [StoreEdge(store_id=store_id, run_id=run_id, rel="in_collection", src=h[:300], dst=u[:600]) for h, u in edges])
             stats.update(collections=len(cols), memberships=len(edges), membership_partial=partial)
-            _stage(ctx, run_id, "signals")
+            _stage(ctx, run_id, "signals", stats)
             col_urls = [x["url"] for x in cols if x["url"]] or [u for u, t in pages if t == "collection"]
             sigs = collect_signals(c, pages, [r.url for r in rows] or [u for u, t in pages if t == "product"], col_urls)
             with ctx.sm() as s:
@@ -393,7 +393,7 @@ def run_crawl(payload: dict[str, Any], ctx) -> None:
         except BudgetExceeded:
             budget_hit = True
         stats.update(requests=c.requests, skipped_by_robots=c.skipped_by_robots, budget_hit=budget_hit)
-        _stage(ctx, run_id, "analysis")
+        _stage(ctx, run_id, "analysis", stats)
         with ctx.sm() as s:
             s.get(CrawlRun, run_id).stats = dict(stats)          # the rules read the crawl's own stats (sitemap found, robots skips)
             s.commit()
@@ -417,9 +417,12 @@ def run_crawl(payload: dict[str, Any], ctx) -> None:
         raise                                       # the queue retries it with backoff
 
 
-def _stage(ctx, run_id: str, stage: str) -> None:
+def _stage(ctx, run_id: str, stage: str, stats: dict[str, Any] | None = None) -> None:
     with ctx.sm() as s:
-        s.get(CrawlRun, run_id).stage = stage
+        run = s.get(CrawlRun, run_id)
+        run.stage = stage
+        if stats is not None:
+            run.stats = dict(stats)             # progress so far, so the screen can show live counts
         s.commit()
 
 

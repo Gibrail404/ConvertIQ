@@ -83,7 +83,7 @@ export function fmtTokens(n: number) { return n < 1000 ? String(n) : n < 1e6 ? (
 export function fmtWhen(iso: string | null) { return iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : ""; }
 
 // ---- store graph (Phase 1) ----
-export type CrawlStats = { robots?: string; pages_discovered?: Record<string, number>; catalog_source?: string; products_read?: number; products_declared?: number | null; collections?: number; memberships?: number; membership_partial?: boolean; requests?: number; skipped_by_robots?: number; budget_hit?: boolean; note?: string };
+export type CrawlStats = { robots?: string; pages_fetched?: number; pages_discovered?: Record<string, number>; catalog_source?: string; products_read?: number; products_declared?: number | null; collections?: number; memberships?: number; membership_partial?: boolean; requests?: number; skipped_by_robots?: number; budget_hit?: boolean; note?: string };
 export type CrawlRunT = { id: string; status: "queued" | "running" | "done" | "partial" | "blocked" | "failed"; stage: string; created: string; started: string | null; finished: string | null; stats: CrawlStats; error: string | null };
 export type CatalogProduct = { id: string; title: string; url: string; price: number | null; currency: string | null; in_stock: boolean | null; images: number; image: string | null; variants: number; description_words: number; vendor: string | null; product_type: string | null; issues: string[] };
 export type ProductPage = { run_id: string | null; total: number; items: CatalogProduct[] };

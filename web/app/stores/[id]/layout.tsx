@@ -1,11 +1,12 @@
 "use client";
-import { createContext, use, useContext, useState, type ReactNode } from "react";
+import { createContext, use, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSession } from "@/components/providers";
 import { call, useApi, type AlertList, type CrawlRunT, type Store } from "@/lib/api";
 import { PlatformBadge } from "@/components/ui";
 import { STORE_TABS } from "@/lib/nav";
+import { ScanStage } from "@/components/scan-stage";
 
 const ScanCtx = createContext<{ scan: () => Promise<void>; scanning: boolean }>({ scan: async () => undefined, scanning: false });
 /** Starts one scan: the conversion audit and the full catalog read together. */
@@ -28,6 +29,12 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
       store.reload(); crawl.reload();
     } finally { setStarting(false); }
   }
+  const was = useRef(false);
+  const [finished, setFinished] = useState(false);
+  useEffect(() => {
+    if (was.current && !scanning) { setFinished(true); const t = setTimeout(() => setFinished(false), 9000); return () => clearTimeout(t); }
+    was.current = scanning;
+  }, [scanning]);
   const score = st?.audit?.score ?? null;
   const tone = score == null ? "" : score >= 80 ? "" : score >= 60 ? "warn" : "bad";
   const unread = alerts.data?.unread ?? 0;
@@ -55,6 +62,8 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
           })}
         </nav>
       </div>
+      {scanning && st && <ScanStage token={session.token} id={id} host={st.host} run={crawl.data?.run ?? null} auditing={st.audit?.status === "running"} />}
+      {finished && !scanning && <p className="callout scan-done" role="status">Scan complete. {crawl.data?.run?.stats.products_read ?? 0} products read{score != null ? `, conversion score ${Math.round(score)}` : ""}. Start with <Link href={`/stores/${id}/opportunities`}>Priorities</Link>.</p>}
       {children}
     </ScanCtx.Provider>
   );

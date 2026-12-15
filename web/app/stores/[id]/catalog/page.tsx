@@ -3,6 +3,7 @@ import { Fragment, use, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/providers";
 import { call, useApi, type CatalogProduct, type CollectionT, type CrawlRunT, type ProductPage, type StoreProfile } from "@/lib/api";
+import { AnatomyModal, ProductCard } from "@/components/anatomy";
 import { Chip, EmptyViz, ErrorBox, ICONS, Kpi, Loading, PageHeader } from "@/components/ui";
 
 const PAGE = 25;
@@ -15,7 +16,7 @@ function money(v: number | null, cur: string | null) {
 }
 
 function CrawlStatus({ run }: { run: CrawlRunT }) {
-  if (run.status === "queued" || run.status === "running") return <p className="muted" role="status">{run.status === "queued" ? "Waiting for a worker to pick this up." : STAGE[run.stage] ?? "Working"}. This page updates by itself.</p>;
+  if (run.status === "queued" || run.status === "running") return null;            // the scan panel above shows live progress
   if (run.status === "blocked") return <ErrorBox message={run.error ?? run.stats.note ?? "The store could not be crawled."} />;
   if (run.status === "failed") return <ErrorBox message={run.error ?? "The crawl failed."} />;
   const s = run.stats;
@@ -58,6 +59,7 @@ function Products({ token, id }: { token: string; id: string }) {
   useEffect(() => { const t = setTimeout(() => { setDq(q); setOffset(0); }, 300); return () => clearTimeout(t); }, [q]);
   const path = `/v1/stores/${id}/products?limit=${PAGE}&offset=${offset}&sort=${sort}&issue=${issue}&q=${encodeURIComponent(dq)}`;
   const { data, error, loading, reload } = useApi<ProductPage>(token, path);
+  const [view, setView] = useState<"cards" | "table">("cards"), [open, setOpen] = useState<CatalogProduct | null>(null);
   return (
     <section className="card">
       <div className="row" style={{ marginTop: 0, flexWrap: "wrap", gap: 8 }}>
@@ -65,7 +67,11 @@ function Products({ token, id }: { token: string; id: string }) {
         <select className="input" aria-label="Show" value={issue} onChange={(e) => { setIssue(e.target.value); setOffset(0); }}><option value="">All products</option>{Object.entries(ISSUE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <select className="input" aria-label="Sort" value={sort} onChange={(e) => { setSort(e.target.value); setOffset(0); }}><option value="title">Name</option><option value="price">Price, low to high</option><option value="-price">Price, high to low</option><option value="words">Shortest description</option></select>
       </div>
-      {error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading what="Loading products" /> : !data || data.items.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>No products match.</p> : (
+      <div className="row" style={{ marginTop: 10 }}><div className="views" role="group" aria-label="Layout"><button type="button" className={view === "cards" ? "on" : ""} onClick={() => setView("cards")}>Cards</button><button type="button" className={view === "table" ? "on" : ""} onClick={() => setView("table")}>Table</button></div></div>
+      {view === "cards" && data && data.items.length > 0 && <div className="prod-grid" style={{ marginTop: 14 }}>{data.items.map((p, i) => <ProductCard key={p.id} p={p} i={i} onOpen={setOpen} />)}</div>}
+      {view === "cards" && data && data.total > PAGE && <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}><span className="muted">{offset + 1} to {Math.min(offset + PAGE, data.total)} of {data.total}</span><span className="row" style={{ marginTop: 0 }}><button type="button" className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</button><button type="button" className="btn" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</button></span></div>}
+      {open && <AnatomyModal p={open} onClose={() => setOpen(null)} />}
+      {view === "table" && (error ? <ErrorBox message={error} onRetry={reload} /> : loading && !data ? <Loading what="Loading products" /> : !data || data.items.length === 0 ? <p className="muted" style={{ marginTop: 12 }}>No products match.</p> : (
         <>
           <div className="table-wrap"><table className="table"><thead><tr><th>Product</th><th className="num">Price</th><th>Stock</th><th className="num">Images</th><th className="num">Words</th><th>Visible issues</th></tr></thead>
             <tbody>{data.items.map((p: CatalogProduct) => (
@@ -76,7 +82,7 @@ function Products({ token, id }: { token: string; id: string }) {
             <span className="muted">{offset + 1} to {Math.min(offset + PAGE, data.total)} of {data.total}</span>
             <span className="row" style={{ marginTop: 0 }}><button type="button" className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</button><button type="button" className="btn" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</button></span>
           </div>
-        </>)}
+        </>))}
     </section>
   );
 }

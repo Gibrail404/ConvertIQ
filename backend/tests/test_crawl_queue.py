@@ -206,3 +206,28 @@ def test_crawl_is_private_to_the_owner_and_not_started_twice(client, user):
         assert client.get(f"/v1/stores/{st['id']}/profile", headers=h2).status_code == 404
     finally:
         stop()
+
+
+def test_live_products_show_rows_of_a_running_read(client, user):
+    """While a read is running, ?live=1 returns the rows it has stored; without a running read it behaves as before."""
+    from convertiq.db import CrawlRun, StoreProduct
+    from evals import planted
+    from evals.catalog_fixtures import serve_dynamic
+    url, stop = serve_dynamic(planted.handler)
+    try:
+        sid = client.post("/v1/stores", json={"url": url}, headers=user).json()["id"]
+        client.post(f"/v1/stores/{sid}/crawl", headers=user)
+        done = client.get(f"/v1/stores/{sid}/products?live=1", headers=user).json()
+        assert done["total"] == planted.N
+        sm = client.app.state.worker.sm
+        with sm() as s:
+            run = CrawlRun(id="cr_live", store_id=sid, status="running")
+            s.add(run)
+            s.flush()
+            s.add(StoreProduct(store_id=sid, run_id="cr_live", url=f"{url}/products/x", title="Half read"))
+            s.commit()
+        live = client.get(f"/v1/stores/{sid}/products?live=1", headers=user).json()
+        assert live["total"] == 1 and live["items"][0]["title"] == "Half read"
+        assert client.get(f"/v1/stores/{sid}/products", headers=user).json()["total"] == planted.N
+    finally:
+        stop()

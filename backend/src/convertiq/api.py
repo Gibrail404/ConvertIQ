@@ -451,9 +451,13 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         return out
 
     @app.get("/v1/stores/{store_id}/products")
-    def store_products(store_id: str, q: str = "", issue: str = "", sort: str = "title", limit: int = 50, offset: int = 0, s=Depends(db), user: User = Depends(current_user)):
+    def store_products(store_id: str, q: str = "", issue: str = "", sort: str = "title", limit: int = 50, offset: int = 0, live: bool = False, s=Depends(db), user: User = Depends(current_user)):
         st = own_store(store_id, user, s)
         run = readable_run(s, st.id)
+        if live:                                    # during a scan: show what the running read has stored so far, if that is newer
+            newest = s.scalar(select(CrawlRun).where(CrawlRun.store_id == st.id).order_by(CrawlRun.created.desc()).limit(1))
+            if newest and newest.status in ("queued", "running") and s.scalar(select(func.count()).select_from(StoreProduct).where(StoreProduct.run_id == newest.id)):
+                run = newest
         if not run:
             return {"run_id": None, "total": 0, "items": []}
         cond = [StoreProduct.run_id == run.id]
