@@ -1,8 +1,8 @@
 "use client";
 import { use, useState } from "react";
 import { useSession } from "@/components/providers";
-import { call, fmtWhen, useApi, type CompetitorT } from "@/lib/api";
-import { EmptyViz, ErrorBox, ICONS, Loading, PageHeader } from "@/components/ui";
+import { call, fmtWhen, useApi, type CompetitorT, type Store } from "@/lib/api";
+import { BrandMark, EmptyViz, ErrorBox, ICONS, Loading, PageHeader } from "@/components/ui";
 
 type Mine = Record<string, number | null> | null;
 type Data = { yours: Mine; items: CompetitorT[] };
@@ -20,6 +20,7 @@ export default function ComparePage({ params }: { params: Promise<{ id: string }
   const { id } = use(params);
   const { session } = useSession();
   const { data, error, loading, reload } = useApi<Data>(session.token, `/v1/stores/${id}/competitors`, { pollMs: 4000, poll: (d) => d.items.some((c) => c.last_status === "pending") });
+  const store = useApi<Store>(session.token, `/v1/stores/${id}`);
   const [url, setUrl] = useState(""), [consent, setConsent] = useState(false), [msg, setMsg] = useState<string | null>(null), [busy, setBusy] = useState(false);
   async function add(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null);
@@ -45,8 +46,8 @@ export default function ComparePage({ params }: { params: Promise<{ id: string }
         <section className="card cmp-wrap">
           <div className="table-wrap"><table className="table cmp">
             <thead><tr><th />
-              <th className="cmp-you">You</th>
-              {comps.map((c) => <th key={c.id}><a href={c.url} target="_blank" rel="noreferrer">{c.host}</a><span className="muted small">{c.last_status === "done" ? `Read ${fmtWhen(c.last_read)}` : c.last_status === "pending" ? "Reading…" : c.note ?? "Could not be read"}</span></th>)}
+              <th className="cmp-you"><span className="cmp-head"><BrandMark logo={store.data?.logo} host={store.data?.host ?? ""} name={store.data?.name} size={28} />You</span></th>
+              {comps.map((c) => <th key={c.id}><span className="cmp-head"><BrandMark host={c.host} size={28} /><a href={c.url} target="_blank" rel="noreferrer">{c.host}</a></span><span className="muted small">{c.last_status === "done" ? `Read ${fmtWhen(c.last_read)}` : c.last_status === "pending" ? "Reading…" : c.note ?? "Could not be read"}</span></th>)}
             </tr></thead>
             <tbody>{rows.map((r, i) => (
               <tr key={r.metric}><th scope="row">{r.label}</th>

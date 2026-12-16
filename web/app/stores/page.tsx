@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { CompareTable } from "@/app/portfolio/page";
 import { useSession } from "@/components/providers";
 import { call, useApi, type Store } from "@/lib/api";
-import { Chip, EmptyViz, ErrorBox, ICONS, Loading, PageHeader, PlatformBadge, ScoreRing } from "@/components/ui";
+import { BrandMark, Chip, EmptyViz, ErrorBox, ICONS, Loading, PageHeader, PlatformBadge, ScoreRing } from "@/components/ui";
 
 function StoresInner() {
   const { session } = useSession();
@@ -37,7 +37,7 @@ function StoresInner() {
           <article key={s.id} className="scard">
             <ScoreRing score={s.audit?.score ?? null} size={64} />
             <div style={{ minWidth: 0 }}>
-              <h3><Link href={`/stores/${s.id}`} className="stretch">{s.name || s.host}</Link></h3>
+              <h3 className="scard-title"><BrandMark key={s.logo ?? s.host} logo={s.logo} host={s.host} name={s.name} size={26} /><Link href={`/stores/${s.id}`} className="stretch">{s.name || s.host}</Link></h3>
               <div className="meta"><PlatformBadge platform={s.platform} />
                 {s.audit?.status === "running" && <Chip kind="open">Scanning</Chip>}{s.audit?.status === "failed" && <Chip kind="high">Scan failed</Chip>}
                 {s.snippet_seen && <Chip kind="good">Snippet live</Chip>}</div>

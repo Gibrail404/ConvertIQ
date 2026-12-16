@@ -235,6 +235,7 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         ev = s.scalar(select(func.count()).select_from(Event).where(Event.store_id == st.id)) or 0
         return {"id": st.id, "url": st.url, "host": st.host, "name": st.name or st.host, "platform": st.platform, "is_demo": st.is_demo, "created": st.created.isoformat(),
                 "public_key": st.public_key, "snippet_seen": st.snippet_seen.isoformat() if st.snippet_seen else None, "events": ev,
+                "logo": ((a.result or {}).get("logo") if a and isinstance(a.result, dict) else None),
                 "connector": ({"kind": st.connector.get("kind"), "shop": st.connector.get("shop")} if st.connector else None),
                 "audit": ({"id": a.id, "status": a.status, "score": a.score, "created": a.created.isoformat(), "error": a.error} if a else None)}
 

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "@/components/providers";
 import { call, prefetch, useApi, type AlertList, type CrawlRunT, type Store } from "@/lib/api";
-import { PlatformBadge } from "@/components/ui";
+import { BrandMark, PlatformBadge } from "@/components/ui";
 import { STORE_TABS } from "@/lib/nav";
 import { ScanStage } from "@/components/scan-stage";
 import { AskDock } from "@/components/ask";
@@ -56,7 +56,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
         <Link href="/stores" className="crumb">← All stores</Link>
         <div className="store-top" style={{ marginTop: 10 }}>
           <div className="store-id">
-            <span className="avatar" aria-hidden="true">{(st?.name || st?.host || "?").slice(0, 1).toUpperCase()}</span>
+            <BrandMark key={st?.logo ?? st?.host} logo={st?.logo} host={st?.host ?? ""} name={st?.name} />
             <div style={{ minWidth: 0 }}>
               <h2>{st?.name || st?.host || "Loading"}</h2>
               <div className="sub">{st && <><a href={st.url} target="_blank" rel="noreferrer">{st.host}</a><PlatformBadge platform={st.platform} /></>}</div>

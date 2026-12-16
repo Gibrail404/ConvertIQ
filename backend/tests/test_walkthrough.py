@@ -219,3 +219,8 @@ def test_competitor_side_by_side_rows_and_plain_gaps():
     from types import SimpleNamespace as P
     st = monitor.stats_of([P(price=10, in_stock=True, description_words=5, images=1, image="a"), P(price=30, in_stock=False, description_words=60, images=4, image=None)])
     assert st["thin_share"] == 0.5 and st["few_images_share"] == 0.5 and st["photo_share"] == 0.5 and st["in_stock_share"] == 0.5
+
+
+def test_store_carries_its_logo_for_the_brand_mark(client, user, scanned):
+    st = client.get(f"/v1/stores/{scanned}", headers=user).json()
+    assert "logo" in st            # None when the page names no logo; the app then falls back to the favicon and then a letter

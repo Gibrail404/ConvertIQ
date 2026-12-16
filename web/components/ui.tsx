@@ -3,6 +3,16 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useCountTo } from "@/components/motion";
 import Link from "next/link";
 
+/** The store's brand mark: its logo, else its favicon, else the first letter. Logos sit on a light tile so dark artwork stays readable. */
+export function BrandMark({ logo, host, name, size = 46 }: { logo?: string | null; host: string; name?: string; size?: number }) {
+  const sources = [logo, host ? `https://${host}/favicon.ico` : null].filter((x): x is string => !!x);
+  const [i, setI] = useState(0);
+  const style = { width: size, height: size, fontSize: Math.round(size * 0.42) };
+  if (i >= sources.length) return <span className="avatar" style={style} aria-hidden="true">{(name || host || "?").slice(0, 1).toUpperCase()}</span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <span className="avatar brand-mark" style={style} aria-hidden="true"><img src={sources[i]} alt="" referrerPolicy="no-referrer" onError={() => setI(i + 1)} /></span>;
+}
+
 export function Chip({ kind, children, title }: { kind: "good" | "warn" | "high" | "open" | "neutral" | "done"; children: ReactNode; title?: string }) {
   return <span className={`chip chip-${kind}`} title={title}>{children}</span>;
 }

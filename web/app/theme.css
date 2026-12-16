@@ -314,3 +314,9 @@ table { border-collapse:separate; border-spacing:0; } th { color:var(--muted); f
 .cmp-legend { display:flex; gap:14px; align-items:center; } .cmp-legend i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; } .cmp-legend i.ahead { background:var(--good); } .cmp-legend i.behind { background:var(--accent); }
 .cmp-gaps { margin-top:14px; padding:14px 16px; border:1px solid var(--line-2); border-radius:14px; background:var(--panel-2); } .cmp-gaps h3 { margin:0 0 6px; font-size:15px; } .cmp-gaps ul { margin:0; padding-left:18px; display:grid; gap:4px; }
 .cmp-actions { gap:14px; flex-wrap:wrap; } .cmp-act { display:inline-flex; align-items:center; gap:8px; }
+
+/* ---------- brand mark ---------- */
+.avatar.brand-mark { background:#fff; padding:5px; box-shadow:0 6px 18px rgba(0,0,0,.25); overflow:hidden; } .avatar.brand-mark img { width:100%; height:100%; object-fit:contain; display:block; }
+.scard-title { display:flex; align-items:center; gap:10px; } .scard-title .avatar { border-radius:8px; box-shadow:none; padding:3px; } .cmp-head { display:inline-flex; align-items:center; gap:8px; } .cmp-head .avatar { border-radius:8px; box-shadow:none; padding:3px; }
+
+.cmp thead th .cmp-head { display:inline-flex; } .cmp thead th .cmp-head .avatar { display:grid; font-size:13px; }
