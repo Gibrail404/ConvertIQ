@@ -65,7 +65,7 @@ def test_competitors_need_consent_are_limited_and_compared(client, user):
         lst = client.get(f"/v1/stores/{sid}/competitors", headers=user).json()
         c = lst["items"][0]
         assert c["last_status"] == "done" and c["stats"]["products"] == planted.N and "Public catalog facts only" in c["caveat"]
-        assert {m["metric"] for m in c["comparison"]} == {"products", "price_median", "in_stock_share"}
+        assert {m["metric"] for m in c["comparison"]} == {"products", "price_median", "in_stock_share", "thin_share", "few_images_share", "photo_share", "words_median"}
         assert client.delete(f"/v1/stores/{sid}/competitors/{c['id']}", headers=user).status_code == 204
         assert client.get(f"/v1/stores/{sid}/competitors", headers=user).json()["items"] == []
     finally:
