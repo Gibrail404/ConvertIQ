@@ -333,3 +333,6 @@ table { border-collapse:separate; border-spacing:0; } th { color:var(--muted); f
 .cmp-found-main{flex:1;min-width:0}.cmp-found-main p{margin:2px 0 0}
 .cmp-found .ghosts{margin-top:12px}
 .cmp-found-head .btn{white-space:nowrap}
+.cmp-price,.cmp-speed{margin-top:16px}.cmp-price h3,.cmp-speed h3{margin:0 0 4px}.cmp-price-store{margin-top:14px}.cmp-price-store h4{margin:0 0 6px}
+.cmp-same{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}.cmp-same li{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:center;padding:8px 10px;border:1px solid var(--line-2);border-radius:10px}
+.cmp-same b.ahead{color:var(--ok,#3ecf8e)}.cmp-same b.behind{color:var(--warn,#f0a35e)}

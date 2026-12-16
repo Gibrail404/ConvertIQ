@@ -37,7 +37,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
       ) : (
         <>
           <section className="ov-hero">
-            <div className="ov-score"><ScoreRing score={a?.score ?? null} size={132} /><span>Conversion score</span></div>
+            <div className="ov-score"><ScoreRing score={a?.score ?? null} size={132} /><span title="How many of our public-page checks pass. Not a sales number.">Storefront health</span></div>
             <div className="ov-stats">
               <Link href={`${base}/catalog`}><b><Num value={r.catalog.products_read} /></b><span>products read</span></Link>
               <Link href={`${base}/health`}><b><Num value={weak.length} /></b><span>checks to improve</span></Link>

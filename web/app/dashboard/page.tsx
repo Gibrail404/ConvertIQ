@@ -59,7 +59,7 @@ export default function Dashboard() {
           </section>
           <div className="dash-grid">
             <section className="panel">
-              <header className="panel-head"><div><h2>Store scores</h2><p className="panel-hint">Latest conversion score and the biggest issue for each store.</p></div><Link href="/stores" className="link-more">All stores →</Link></header>
+              <header className="panel-head"><div><h2>Store scores</h2><p className="panel-hint">Latest storefront health and the biggest issue for each store.</p></div><Link href="/stores" className="link-more">All stores →</Link></header>
               <ul className="case-list">{data.audits.map((a) => (
                 <li key={a.store_id}>
                   <div className="case-main"><Link href={`/stores/${a.store_id}`} className="case-title">{a.name}</Link>

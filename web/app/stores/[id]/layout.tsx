@@ -70,7 +70,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
               <div className="sub">{st && <><a href={st.url} target="_blank" rel="noreferrer">{st.host}</a><PlatformBadge platform={st.platform} /></>}</div>
             </div>
           </div>
-          {score != null && <span className={`scorepill ${tone}`} title="Latest conversion score out of 100"><i />{Math.round(score)}<small className="muted">/100</small></span>}
+          {score != null && <span className={`scorepill ${tone}`} title="Storefront health score out of 100: how many of our public-page checks pass. Not a sales number."><i />{Math.round(score)}<small className="muted">/100</small></span>}
           {scanning && <span className="scanning" role="status"><span className="spinner" aria-hidden="true" />Scanning</span>}
           <button type="button" className="btn ask-btn" onClick={() => setPop("ask")} title="Press / to ask"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>Ask</button>
           {(score != null || crawl.data?.run?.status === "done" || crawl.data?.run?.status === "partial") && !scanning && <button type="button" className="btn tour-btn" onClick={() => setPop("tour")}>Walk me through it</button>}
@@ -85,7 +85,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
         </nav>
       </div>
       {scanning && st && <ScanStage token={session.token} id={id} host={st.host} run={crawl.data?.run ?? null} auditing={st.audit?.status === "running"} />}
-      {finished && !scanning && <p className="callout scan-done" role="status">Scan complete. {crawl.data?.run?.stats.products_read ?? 0} products read{score != null ? `, conversion score ${Math.round(score)}` : ""}. Start with <Link href={`/stores/${id}/opportunities`}>Priorities</Link>.</p>}
+      {finished && !scanning && <p className="callout scan-done" role="status">Scan complete. {crawl.data?.run?.stats.products_read ?? 0} products read{score != null ? `, storefront health ${Math.round(score)}` : ""}. Start with <Link href={`/stores/${id}/opportunities`}>Priorities</Link>.</p>}
       <div className="in-store">{children}</div>
       <AskDock token={session.token} storeId={id} open={askOpen} prefs={prefs} hasKey={!!usage.data?.has_key} onClose={() => setAskOpen(false)} />
       {pop && <VoicePopup mode={pop} hasKey={!!usage.data?.has_key} onClose={() => setPop(null)} onStart={(p) => { const m = pop; setPrefs(p); setPop(null); if (m === "tour") router.push(`/stores/${id}/tour`); else setAskOpen(true); }} />}

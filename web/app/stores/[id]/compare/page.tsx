@@ -17,6 +17,46 @@ function lead(better: "high" | "low" | null, a: number | null, b: number | null)
   return d > tol ? "them" : -d > tol ? "you" : null;
 }
 
+type Bench = { currency: string | null; stores: { host: string; products: number; same_total: number; same: { title: string; yours: { price: number; url: string }; theirs: { title: string; price: number; url: string; diff_pct: number } }[]; types: { type: string; yours: { n: number; median: number }; theirs: { n: number; median: number }; diff_pct: number | null }[] }[]; notes: string[]; caveat: string };
+type Speed = { available: boolean; note?: string; caveat?: string; labels?: Record<string, { label: string; unit: string }>; rows?: Record<string, { found: boolean; error?: string; until?: string; metrics?: Record<string, { p75: number; rating: string }> }> };
+const money = (v: number, cur: string | null) => `${cur ? cur + " " : ""}${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const signed = (v: number) => `${v > 0 ? "+" : ""}${v}%`;
+
+function PriceCheck({ token, id, enabled }: { token: string; id: string; enabled: boolean }) {
+  const b = useApi<Bench>(token, enabled ? `/v1/stores/${id}/benchmark` : null);
+  if (!enabled || !b.data) return null;
+  const d = b.data, anyRows = d.stores.some((s) => s.same.length || s.types.length);
+  return (
+    <section className="card cmp-price">
+      <h3>Price check</h3>
+      <p className="muted small">Your public prices next to theirs, same currency only.</p>
+      {d.notes.map((n) => <p key={n} className="muted small">{n}</p>)}
+      {!anyRows && <p className="muted small">No product of yours matches one of theirs closely enough, and no product type has 3 or more products on both sides yet. That is normal when each store sells its own brand.</p>}
+      {d.stores.map((s) => (s.same.length || s.types.length) ? (
+        <div key={s.host} className="cmp-price-store"><h4>{s.host}</h4>
+          {s.types.length > 0 && <div className="table-wrap"><table className="table"><thead><tr><th>Product type</th><th>You (median)</th><th>Them (median)</th><th>Their price vs yours</th></tr></thead>
+            <tbody>{s.types.map((t) => <tr key={t.type}><th scope="row">{t.type} <span className="muted small">{t.yours.n} vs {t.theirs.n} products</span></th><td>{money(t.yours.median, d.currency)}</td><td>{money(t.theirs.median, d.currency)}</td><td>{t.diff_pct == null ? "–" : signed(t.diff_pct)}</td></tr>)}</tbody></table></div>}
+          {s.same.length > 0 && <><p className="muted small" style={{ marginTop: 10 }}>Products that look the same ({s.same_total} found, biggest gaps first). Gap is their price against yours: minus means they charge less.</p>
+            <ul className="cmp-same">{s.same.map((x) => <li key={x.yours.url}><div><a href={x.yours.url} target="_blank" rel="noreferrer">{x.title}</a> <span className="muted small">{money(x.yours.price, d.currency)}</span></div><div className="muted small">vs <a href={x.theirs.url} target="_blank" rel="noreferrer">{x.theirs.title}</a> {money(x.theirs.price, d.currency)}</div><b>{signed(x.theirs.diff_pct)}</b></li>)}</ul></>}
+        </div>) : null)}
+      <p className="disclaimer">{d.caveat}</p>
+    </section>);
+}
+
+function SpeedCheck({ token, id }: { token: string; id: string }) {
+  const sp = useApi<Speed>(token, `/v1/stores/${id}/speed`);
+  if (!sp.data) return null;
+  if (!sp.data.available) return <section className="card"><h3>Real-visitor speed</h3><p className="muted small">{sp.data.note}</p></section>;
+  const rows = Object.entries(sp.data.rows ?? {}), labels = sp.data.labels ?? {};
+  return (
+    <section className="card cmp-speed">
+      <h3>Real-visitor speed</h3>
+      <div className="table-wrap"><table className="table"><thead><tr><th /> {rows.map(([k]) => <th key={k}>{k === "you" ? "You" : k}</th>)}</tr></thead>
+        <tbody>{Object.keys(labels).map((m) => <tr key={m}><th scope="row">{labels[m].label}</th>{rows.map(([k, r]) => { const v = r.metrics?.[m]; return <td key={k} className={v ? (v.rating === "good" ? "ahead" : v.rating === "poor" ? "behind" : "") : ""}>{!r.found ? <span className="muted small">no data</span> : v ? `${m === "cumulative_layout_shift" ? v.p75 : Math.round(v.p75) + " ms"} · ${v.rating}` : "–"}</td>; })}</tr>)}</tbody></table></div>
+      <p className="disclaimer">{sp.data.caveat}</p>
+    </section>);
+}
+
 export default function ComparePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { session } = useSession();
@@ -99,6 +139,8 @@ export default function ComparePage({ params }: { params: Promise<{ id: string }
               <button type="button" className="btn" onClick={async () => { await call(session.token, `/v1/stores/${id}/competitors/${c.id}`, { method: "DELETE" }); reload(); }}>Remove</button></span>))}</div>
           <p className="disclaimer">{ready[0]?.caveat ?? "Public catalog facts only. Different currencies and catalog sizes make these rough guides, not a ranking."}</p>
         </section>)}
+      {comps.length > 0 && <PriceCheck token={session.token} id={id} enabled={ready.length > 0} />}
+      {comps.length > 0 && <SpeedCheck token={session.token} id={id} />}
     </>
   );
 }

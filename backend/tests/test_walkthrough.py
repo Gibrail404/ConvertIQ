@@ -324,3 +324,47 @@ def test_search_sources_fill_in_when_the_model_lists_nothing():
     from convertiq import discover
     reply = {"candidates": [{"content": {"parts": [{"text": "I could not format that."}]}, "groundingMetadata": {"groundingChunks": [{"web": {"title": "www.bluorng.com", "uri": "https://x"}}, {"web": {"title": "A review blog post", "uri": "https://y"}}]}}]}
     assert [c["url"] for c in discover.sources(reply)] == ["https://www.bluorng.com"]
+
+
+def test_price_benchmark_matches_the_same_product_and_compares_types_in_one_currency():
+    from types import SimpleNamespace as N
+    from convertiq import benchmark as B
+    P = lambda t, price, cur="INR", typ="Sneakers", u=None: N(title=t, price=price, currency=cur, url=u or "https://x/" + t.replace(" ", "-"), image=None, product_type=typ)  # noqa: E731
+    mine = [P("Retro Runner Sneaker White", 4000), P("Retro Runner Sneaker Black", 4000), P("Ashtray", 500, typ="Decor"), P("Cloud Walker Sneaker 2", 5000), P("Plain Court Sneaker", 3000)]
+    theirs = [P("Retro Runner Sneaker Grey", 3000, u="https://y/rr"), P("Cloud Walker Sneaker 3", 2000), P("Court Sneaker Low", 3600), P("Trail Sneaker", 3300), P("Ashtray Glass Round", 100, typ="Decor")]
+    r = B.build(mine, {"y.test": theirs, "usd.test": [P("Retro Runner Sneaker Grey", 40, "USD")]})
+    s = r["stores"][0]
+    same = {x["title"]: x for x in s["same"]}
+    assert same["Retro Runner Sneaker White"]["theirs"]["diff_pct"] == -25.0           # colour words are ignored
+    assert "Cloud Walker Sneaker 2" not in same and "Ashtray" not in same             # a different model number, or too little in common, is not the same product
+    t = {x["type"]: x for x in s["types"]}
+    assert t["sneaker"]["yours"]["median"] == 4000 and t["sneaker"]["theirs"]["median"] == 3150 and "decor" not in t   # fewer than 3 products each: no claim
+    assert len(r["stores"]) == 1 and "USD" in r["notes"][0]                            # other currency: not compared, and said so
+
+
+def test_speed_rates_real_visitor_numbers_and_says_when_there_is_no_data():
+    from convertiq import speed
+    assert speed.rate("largest_contentful_paint", 2400) == "good" and speed.rate("largest_contentful_paint", 4100) == "poor" and speed.rate("cumulative_layout_shift", 0.2) == "needs work"
+
+    def fake(origin, key):
+        if "small" in origin:
+            return {"found": False}
+        if "boom" in origin:
+            raise RuntimeError("x")
+        return {"found": True, "metrics": {"largest_contentful_paint": {"p75": 3000, "rating": "needs work"}}}
+    r = speed.build({"you": "https://big.test", "small.test": "https://small.test", "boom.test": "https://boom.test"}, "k", fake)
+    assert r["rows"]["you"]["found"] and r["rows"]["small.test"] == {"found": False} and r["rows"]["boom.test"]["found"] is False and "28 days" in r["caveat"]
+
+
+def test_speed_endpoint_is_off_without_a_google_key(client, user, scanned):
+    r = client.get(f"/v1/stores/{scanned}/speed", headers=user).json()
+    assert r["available"] is False and "GOOGLE_API_KEY" in r["note"]
+
+
+def test_a_sample_read_of_a_competitor_makes_no_claim_about_stock_or_descriptions(monkeypatch):
+    from types import SimpleNamespace as N
+    from convertiq import monitor
+    p = N(title="A", url="https://r.test/products/a", price=10.0, currency="INR", in_stock=False, image="i", images=0, description_words=0, extra={})
+    s = monitor.stats_of([p])
+    assert s["thin_share"] == 1.0                      # without the guard a sample read would claim "every description is thin"
+    assert monitor.gaps(s, {**s, "in_stock_share": None, "thin_share": None}, "r.test") == []

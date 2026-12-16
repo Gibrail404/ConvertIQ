@@ -143,7 +143,7 @@ def opening_line(score: float | None, products: int, issues: int, tracked: dict[
             facts.update(f)
     if score is not None:
         facts["score"] = round(score)
-        parts.append(f"कन्वर्ज़न स्कोर 100 में से {round(score)} है।" if hi else f"The conversion score is {round(score)} out of 100.")
+        parts.append(f"स्टोरफ़्रंट हेल्थ स्कोर 100 में से {round(score)} है।" if hi else f"The storefront health score is {round(score)} out of 100.")
     if issues and top:
         parts.append(f"{issues} चीज़ें ठीक करने लायक हैं, सबसे पहले: {top}।" if hi else f"{issues} {'fix' if issues == 1 else 'fixes'} found. Start with: {top}.")
     elif issues:

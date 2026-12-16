@@ -247,7 +247,7 @@ def answer_rules(s, store: Any, run_id: str, intent: str, params: dict[str, Any]
                 "facts": {"n": len(ops)}, "tools": [{"name": "opportunities", "args": {"limit": len(ops)}}], "intent": intent}
     if intent == "score":
         score = params.get("score")
-        txt = f"Your conversion score is {round(score)} out of 100." if score is not None else "There is no score yet. Scan the store first."
+        txt = f"Your storefront health score is {round(score)} out of 100." if score is not None else "There is no score yet. Scan the store first."
         return {"answer": txt, "say": txt, "cards": [], "actions": [{"label": "Open Health", "href": f"{base}/health"}], "facts": {"score": round(score) if score is not None else None, "scale": 100}, "tools": [{"name": "store_score", "args": {}}], "intent": intent}
     if intent == "alerts":
         n = s.scalar(select(func.count()).select_from(Alert).where(Alert.store_id == sid, Alert.read.is_(False))) or 0

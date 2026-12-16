@@ -446,6 +446,20 @@ class Competitor(Base):
     __table_args__ = (UniqueConstraint("store_id", "host", name="uq_competitor_host"),)
 
 
+class CompetitorProduct(Base):
+    """A product read from a competitor's public catalog at its last read: enough to compare prices, not a copy of their store."""
+    __tablename__ = "competitor_products"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    competitor_id: Mapped[str] = mapped_column(ForeignKey("competitors.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(600))
+    title: Mapped[str] = mapped_column(String(500), default="")
+    price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    in_stock: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    image: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    product_type: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
 class CompetitorSuggestion(Base):
     """The stores found for this store by the last "find competitors" search, kept so the page opens instantly and a search is never repeated by accident."""
     __tablename__ = "competitor_suggestions"

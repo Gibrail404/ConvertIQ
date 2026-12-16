@@ -7,9 +7,9 @@ from typing import Any
 from fastapi import BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 
-from . import ask as ask_mod, discover as discover_mod, monitor as monitor_mod, fixes as fix_mod, verify as verify_mod, analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
+from . import ask as ask_mod, benchmark as bench_mod, speed as speed_mod, discover as discover_mod, monitor as monitor_mod, fixes as fix_mod, verify as verify_mod, analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
 from .referee import pct as referee_pct
-from .db import Alert, BrandGuidelines, Competitor, CompetitorSnapshot, CompetitorSuggestion, UserSecret, now, Schedule, Store, Fix, Verification, ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
+from .db import Alert, BrandGuidelines, Competitor, CompetitorProduct, CompetitorSnapshot, CompetitorSuggestion, UserSecret, now, Schedule, Store, Fix, Verification, ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
 
 SEO_CATEGORIES = [
     ("Titles", ["seo.missing_title", "seo.title_length", "seo.duplicate_title"]),
@@ -594,6 +594,37 @@ def register(app, ctx: SimpleNamespace) -> None:
         st = own_store(store_id, user, s)
         mine = my_numbers(s, st)
         return {"yours": mine, "items": [comp_out(s, c, mine) for c in s.scalars(select(Competitor).where(Competitor.store_id == st.id).order_by(Competitor.created))]}
+
+    @app.get("/v1/stores/{store_id}/benchmark")
+    def price_benchmark(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        """Your prices next to the stores you compare with, from the public catalogs read at their last refresh."""
+        st = own_store(store_id, user, s)
+        run = readable_run(s, st.id)
+        if not run:
+            raise HTTPException(409, "Scan the store first.")
+        mine = list(s.scalars(select(StoreProduct).where(StoreProduct.run_id == run.id)))
+        comps = {c.host: list(s.scalars(select(CompetitorProduct).where(CompetitorProduct.competitor_id == c.id))) for c in s.scalars(select(Competitor).where(Competitor.store_id == st.id).order_by(Competitor.created))}
+        return bench_mod.build(mine, comps)
+
+    speed_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    @app.get("/v1/stores/{store_id}/speed")
+    def real_visitor_speed(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        """CrUX field data for the store and the stores it is compared with. Cached for 12 hours."""
+        import time as _t
+        from .config import get_settings
+        st = own_store(store_id, user, s)
+        key = get_settings().google_api_key
+        if not key:
+            return {"available": False, "note": "Real-visitor speed comes from Google's Chrome UX Report. Add a free Google API key (GOOGLE_API_KEY) on the server to turn it on."}
+        hit = speed_cache.get(st.id)
+        if hit and _t.time() - hit[0] < 12 * 3600:
+            return hit[1]
+        origins = {"you": st.url.rstrip("/")}
+        origins.update({c.host: c.url.rstrip("/") for c in s.scalars(select(Competitor).where(Competitor.store_id == st.id).order_by(Competitor.created))})
+        out = speed_mod.build(origins, key)
+        speed_cache[st.id] = (_t.time(), out)
+        return out
 
     @app.post("/v1/stores/{store_id}/competitors/{cid}/refresh", status_code=202)
     def refresh_competitor(store_id: str, cid: str, bg: BackgroundTasks, s=Depends(db), user: User = Depends(current_user)):

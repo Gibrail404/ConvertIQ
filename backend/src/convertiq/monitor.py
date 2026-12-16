@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import func, select, update
 
 from . import queue as queue_mod, verify as verify_mod
-from .db import Alert, Competitor, CompetitorSnapshot, CrawlRun, Finding, Fix, PageSignal, ScoreSnapshot, Schedule, Store, StoreProduct, new_id, now
+from .db import Alert, Competitor, CompetitorProduct, CompetitorSnapshot, CrawlRun, Finding, Fix, PageSignal, ScoreSnapshot, Schedule, Store, StoreProduct, new_id, now
 
 log = logging.getLogger("convertiq.monitor")
 SCORE_DROP = 5.0           # points on the 0 to 100 scale
@@ -167,6 +167,9 @@ def competitor_changes(prev: dict[str, Any] | None, cur: dict[str, Any]) -> list
     return out
 
 
+MAX_COMP_PRODUCTS = 1500
+
+
 def read_competitor(payload: dict[str, Any], ctx) -> None:
     """Job: read a competitor's public catalog (robots.txt honoured, same politeness as our own crawl) and store summary numbers only."""
     from .config import get_settings
@@ -185,6 +188,8 @@ def read_competitor(payload: dict[str, Any], ctx) -> None:
         products, source, _ = read_catalog(c, [u for u, t in pages if t == "product"])
         status = "done" if products else "blocked"
         stats = {**stats_of(products), "source": source, "sample": source.endswith("(sample)")}
+        if stats["sample"]:        # a sample read from product pages' markup has no reliable stock, description or photo counts: say nothing about them rather than a false 0% or 100%
+            stats.update({k: None for k in ("in_stock_share", "thin_share", "few_images_share", "words_median")})
         if not products:
             stats["note"] = "No public product list could be read."
     with ctx.sm() as s:
@@ -192,6 +197,10 @@ def read_competitor(payload: dict[str, Any], ctx) -> None:
         snap = CompetitorSnapshot(competitor_id=cid, status=status, stats=stats)
         s.add(snap)
         s.flush()
+        if status == "done":
+            s.execute(CompetitorProduct.__table__.delete().where(CompetitorProduct.competitor_id == cid))
+            s.add_all([CompetitorProduct(competitor_id=cid, url=p.url[:600], title=p.title[:500], price=p.price, currency=p.currency, in_stock=p.in_stock, image=(p.image or None) and p.image[:600],
+                                         product_type=(p.extra.get("type") or None) and str(p.extra.get("type"))[:200]) for p in products[:MAX_COMP_PRODUCTS] if p.url])
         if status == "done":
             for i, msg in enumerate(competitor_changes(prev.stats if prev else None, stats)):
                 s.add(Alert(id=new_id("al"), store_id=store_id, key=f"competitor:{cid}:{snap.id}:{i}", kind="competitor_change", severity="low", title=f"{origin.split('//')[-1]}: " + msg, detail="Changes under 10% are ignored.", evidence={"competitor_id": cid}))

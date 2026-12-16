@@ -1,27 +1,61 @@
 # ConvertIQ
 
-Conversion intelligence and experimentation for online stores. Paste any store link and ConvertIQ reads it, finds what hurts conversion, and lets you run real A/B tests on the live store with statistics you can trust.
+**What can you tell a store owner when all you have is a public URL?** ConvertIQ reads a storefront the way a visitor and a search engine do, then reports only what it can prove: each finding links to the page it was seen on, and every number comes from code, never from a language model.
 
 **Live:** [web app](https://convert-iq-six.vercel.app) · [API](https://convertiq-production.up.railway.app/health)
 
-![The app in motion on a live Shopify store (207 products read from its public catalog): the dashboard, a store's overview with its score and priorities, the product cards with a hover detail card, the annotated anatomy of one product, the ranked priorities and the suggested tests](docs/figures/demo.gif)
+![A tour of the app on a live Shopify store (207 products read from its public catalog): the dashboard, the store overview, product cards with a hover detail card, one product opened with its checklist, the visual collections, competitor suggestions and the ranked priorities](docs/figures/demo.gif)
 
-![The voice agent on the same live store, with real product photos: a language and voice popup (English or Hindi, Gemini female voices), a Siri-style orb that listens, thinks and speaks, a spoken answer to "which products are out of stock?" with the real product cards and the fix, then the spoken walkthrough: real screenshots of the store's own pages, a cursor that glides to each problem and clicks, and the agents of the team reporting in turn](docs/figures/voice.gif)
+## Why it exists
+Most store tools need admin access or a tracking script before they say anything. Most of the time the owner, a prospect, or a competitor-watcher has neither. ConvertIQ starts from the one thing everybody has, the public storefront, and is strict about the line between what it **saw**, what it **estimates**, and what it **measured**.
 
-**Core rule:** the language model never computes or invents a number. Audit and statistics code produce every figure. Verdict text is a template filled from those figures, and a guard rejects any number that does not trace back to them.
+## What you get from a public URL alone
+| | What it does | How it is kept honest |
+|---|---|---|
+| **Storefront audit** | Reads the whole public catalog (Shopify `products.json`, WooCommerce Store API, schema.org fallback), collections and which product sits in which, then runs deterministic checks: prices, photos, description depth, titles, brand and type, stock, structured data, canonicals, headings, page status, shipping and returns pages, HTTPS, viewport, page weight. | Every finding carries the page it was seen on. A read that the store throttled (HTTP 429) is never reported as a broken page, and policy pages are looked for at their usual addresses before anyone is told they are missing. |
+| **Storefront health** | One score from 0 to 100. | It counts how many of these public-page checks pass. It is **not** a sales or conversion number and the app says so next to it. |
+| **Competitor discovery** | "Stores like yours": an AI web search (Gemini with Google Search, on the owner's own key) proposes competitors. | The model's list is never trusted. Code drops marketplaces, social sites and the store itself, then opens each home page and checks it looks like a real storefront. A store that blocks our server stays listed as *unchecked* instead of being silently lost. |
+| **Compare** | Side by side with the stores you pick: catalog size, median price, share in stock, thin descriptions, photo coverage, plus a competitor **price benchmark** and **real-visitor speed** (Chrome UX Report field data via PageSpeed). | Public catalog facts only, read politely with robots.txt honoured, and only for stores the owner confirms. Different currencies and catalog sizes make the numbers a rough guide, and the page says so. |
+| **Signals** | What changed on the public store between two reads: sold out, back in stock, price cuts and rises, new and removed products, trend lines. | Observed facts, not traffic. New and removed products are reported only when both reads completed. |
+| **Spoken team briefing** | "Walk me through it" (it also opens by itself when a scan you are watching finishes): specialist agents (catalog reader, search auditor, conversion auditor, monitor) report in turn while a cursor goes to the problem on the store's real page. Names the actual products affected. | Built from stored findings with fixed templates. An optional narrator pass rewrites the wording in one call, and every line is checked in code: numbers must come from the reports, no promises about sales. English and Hindi. |
+| **Ask** | Voice and text agent for one store: "which products are out of stock?", "what should I fix first?". Answers with the real product cards. | Common questions are answered by code with 0 model tokens. Open questions use a capped, read-only tool loop, and any number in the answer must appear in the data it read. |
+| **Fix drafts** | Titles, meta descriptions, headings, canonicals, product structured data, AI-written descriptions. | A person edits and approves. ConvertIQ never changes a store, then re-reads the page to verify. |
 
-## What it does
-1. **Store audit, no install.** Detects the platform from 26 named ones (Shopify, WooCommerce, Magento, BigCommerce, Wix, Squarespace, Webflow, PrestaShop, OpenCart, Shopware, VTEX, Salesforce and SAP Commerce and more; a store built from scratch is reported as custom-built, never "unknown"), reads the public catalog and product pages, and runs deterministic checks: reviews, shipping and returns information, images, description depth, structured data, add-to-cart button, trust signals, stock clarity, price clarity, HTTPS, mobile viewport, speed, page weight. Each check is counted across the product pages that were read.
-2. **Tracking snippet.** One script tag. Auto-detects Shopify and WooCommerce events (product view, add to cart, checkout, purchase), and has a manual API for custom sites.
-3. **A/B tests on the live store.** Approved experiments apply a change to the variant group in the browser. Visitors are bucketed deterministically, counted once from first exposure, and judged by a referee: sample ratio mismatch, enough visitors for the planned effect, confidence interval and p-value, then a decision (ship, keep running, stop, no difference, invalid).
-4. **Read-only connectors.** Shopify Admin API and WooCommerce REST for recent orders and revenue. Keys are encrypted at rest and never returned.
-5. **AI agent loop, on your own Gemini key.** After the audit, an agent (Google Gemini) runs a real loop: it plans from the audit facts, opens product pages with a read tool (same-store only), drafts recommendations, then **verifies every one in code** and sends each failure back to the model with the exact reason (up to two repair rounds): a number that is not in the audit or the pages it read, an unknown check id, a selector that reaches no visible element on the live page. Only what passes is shown. The owner sees every step live while it runs and keeps the trace afterwards ("How the agent worked"). It runs only on a Gemini API key you add in Settings (checked with Google, stored encrypted, never shown again). Without a key it is off and the built-in rule-based suggestions are used. Usage shown in the app (tokens, calls, rate limit or daily quota and its reset time) is what Google itself reported for your calls. Google offers no API to read a key's remaining balance, so none is shown or guessed.
-6. **Preview before you approve.** Each suggested change opens in a Before and After view of the real page, with the changed part highlighted and a button that jumps to it. A preview is offered only when the agent's target element was found on the live page, and the card shows the element's real text before and after. Where there is no verified change, the suggestion stays without a preview, or is marked as an example placement that is never copied into a live test.
-7. **Many stores, one place.** The dashboard can be filtered per store, and Recommendations and Experiments have a brand filter.
-8. **Human in the loop.** Suggested tests from the audit need an approval, and a test changes nothing on the store until it is started.
-9. **Talk to your store (Ask).** A voice and text agent on the side of every store. Ask "which products are out of stock?" and it answers from the stored scan with the real products as cards, says the answer aloud, and gives the fix. Common questions (sold out, no price, thin descriptions, photos, cheapest, counts, brands, what to fix first, score, alerts, traffic, a named product, a full team report) are answered by code with **0 model tokens**; only open questions go to one capped Gemini loop over read-only tools, and every number in its answer is checked against the data it read. Answers are cached per scan. A Siri-style orb shows listening, thinking and speaking. English or Hindi, by voice (browser speech recognition) or typing. Spec: `docs/VOICE_AGENT_SPEC.md`.
-10. **Spoken walkthrough by a team of agents.** "Walk me through it" opens a popup to pick English or Hindi and one of Gemini's female voices (Aoede, Kore, Leda, Zephyr). The tour is a briefing: the catalog reader, search auditor, conversion auditor, monitor and tracker each file a report from stored data, one narrator call (cached per scan and language) turns them into natural spoken lines, every line is checked in code (numbers must come from the reports, no sales promises), and the orb speaks while the page animates to the problem. With no Gemini key it falls back to fixed sentence templates (English and Hindi) read by the browser voice. Cost and latency notes: `docs/VOICE_COST_LATENCY.md`.
-11. **Growth opportunities (Phases 4 to 6).** Findings are grouped into ranked opportunities by a published formula (severity x breadth x confidence / effort); impact is labelled observed, estimated (assumptions listed) or measured (an A/B verdict). The AI explains an opportunity, and its text is checked in code against the evidence before it is shown. Fix drafts (titles, meta descriptions, headings, canonicals, product structured data, AI-written descriptions under strict checks) are for a person to edit, approve and apply: ConvertIQ never changes a store. It then re-reads the page to verify, and a scheduled read raises in-app alerts when scores drop, the catalog shrinks, pages go noindex, or an applied fix is undone. Competitors can be compared on public catalog facts after the owner confirms consent. See docs/MASTER_PLAN.md and docs/adr/.
+<table>
+<tr>
+<td width="50%"><img src="docs/figures/overview.png" alt="Store overview: storefront health 94 of 100, products read, checks to improve, home page speed, and the three things to fix first"><br><sub><b>Overview.</b> Health score, what was read, what to fix first. The banner says plainly that no visits are tracked yet.</sub></td>
+<td width="50%"><img src="docs/figures/compare.png" alt="Compare tab: Stores like yours, two competitor suggestions that passed the checks, each with a Compare button"><br><sub><b>Compare.</b> Competitor suggestions after the checks; the two shown here were verified to load and look like stores.</sub></td>
+</tr>
+<tr>
+<td><img src="docs/figures/catalog.png" alt="Catalog cards with photos and a hover detail card"><br><sub><b>Catalog.</b> Only products with a photo are shown as cards; the table lists all.</sub></td>
+<td><img src="docs/figures/pdp.png" alt="One product opened: photo and a five-point checklist for photos, description, price, stock and brand"><br><sub><b>One product.</b> Five basics, each with what is there and what to add.</sub></td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/figures/collections.png" alt="Collections as cards with a mosaic of real product photos and counts"><br><sub><b>Collections.</b> Which collections are empty, thin or mostly sold out, with the real products in each.</sub></td>
+</tr>
+</table>
+
+Screenshots are of a live Shopify store read through its public pages only, on a development copy of the app.
+
+## Three levels of evidence
+| Level | Meaning | Where it comes from |
+|---|---|---|
+| **Observed** | A fact read from a public page. | The crawl: prices, stock, photos, titles, policies, status codes. This is everything above. |
+| **Estimated** | A figure with its assumptions listed. | Opportunity impact. The ranking formula is published (severity x breadth x confidence / effort) and the confidence values are judgement calls, not measurements. |
+| **Measured** | A result from real visitors or a statistical test. | Only with an optional connection: the tracking snippet (visits, add to cart, purchase), Search Console (the owner connects it, read-only) or an A/B test judged by the referee. |
+
+Nothing is labelled measured unless it came from one of those. Without them the app cannot say what an issue costs or whether a fix worked, and it does not pretend to.
+
+## Optional, when the owner connects more
+1. **Tracking snippet.** One script tag, with setup guides per platform (a Shopify custom pixel covers checkout) and a "check it is working" button that reports the events it has received.
+2. **Search Console.** Read-only OAuth link for the verified owner of the property: clicks, impressions, queries.
+3. **A/B tests on the live store.** Approved experiments apply a change in the browser. Visitors are bucketed deterministically and judged by a referee: sample ratio mismatch, enough visitors for the planned effect, confidence interval and p-value, then ship, keep running, stop, no difference or invalid.
+4. **Read-only connectors.** Shopify Admin API and WooCommerce REST for recent orders and revenue; keys encrypted at rest and never returned.
+5. **Your own Gemini key.** Powers competitor discovery, the audit agent and the narrator. Checked with Google, stored encrypted, never shown again. Without a key those parts are off and the code-only features keep working.
+
+![The voice agent and the walkthrough on the same store: an Ask popup with language and voice choice, the orb listening and speaking, an answer with real product cards, then the briefing on the store's real page with a cursor that goes to each problem and the agents reporting in turn](docs/figures/voice.gif)
+
+**Core rule:** the language model never computes or invents a number. Audit and statistics code produce every figure, verdict text is a template filled from those figures, and a guard rejects any number that does not trace back to them.
 
 ## Live
 - Web app (Vercel): https://convert-iq-six.vercel.app
@@ -33,11 +67,9 @@ Conversion intelligence and experimentation for online stores. Paste any store l
 - `web/` Next.js (App Router), TypeScript strict, plain CSS tokens, hand-built SVG charts. For Vercel.
 - Multi-tenant: email and password accounts (scrypt), hashed session tokens, every store scoped to its owner.
 - Background work runs on a durable job queue kept in the database (`queue.py`): audits and crawls survive a deploy, failed jobs retry with backoff, an abandoned job is taken over after its lease. `CONVERTIQ_WORKER=embedded` (default) runs the worker as a thread in the API; set `off` on the API and run `python -m convertiq.worker` as its own service when load needs it. Design notes: `docs/adr/0001-queue-graph-crawl.md`.
-- Store crawler (`crawl.py`, Phase 1 of `docs/MASTER_PLAN.md`): reads robots.txt first, waits between requests to the same host (`CONVERTIQ_CRAWL_DELAY`), reads the whole public catalog (Shopify products.json, WooCommerce Store API, schema.org fallback), collections and which product is in which collection, and saves them as tables (`store_products`, `store_collections`, `store_edges`). API: `POST/GET /v1/stores/{id}/crawl`, `/products`, `/collections`, `/profile`.
+- Store crawler (`crawl.py`): reads robots.txt first, waits between requests to the same host (`CONVERTIQ_CRAWL_DELAY`), reads the whole public catalog (Shopify products.json, WooCommerce Store API, schema.org fallback), collections and which product is in which collection, and saves them as tables (`store_products`, `store_collections`, `store_edges`). API: `POST/GET /v1/stores/{id}/crawl`, `/products`, `/collections`, `/profile`.
 - Scaling to more than one API replica: set `CONVERTIQ_REDIS_URL` and rate limits plus live audit traces move to Redis, so every replica agrees. Without it everything stays in memory (one process). If Redis goes down the API keeps serving on per-process state. `GET /ready` is the load-balancer probe (database reachable, Redis state reported). Queue claims use compare-and-set, so many workers never run one job twice. Load test: `PYTHONPATH=src:. python scripts/loadtest.py --stores 50 --workers 1 4`.
 - Safety: SSRF-safe fetcher (public addresses only, redirects re-checked, size and time caps), rate limits, idempotent event ingestion, CORS open only on the public snippet endpoints.
-
-Next steps, measured latency findings and the feature roadmap: `docs/IMPROVEMENT_SPEC.md`.
 
 ## Agent harness
 The model is never trusted with a number, a link or a write. Every agent in ConvertIQ runs inside the same kind of harness: code decides what the model may see and do, and code checks what comes back.
@@ -69,7 +101,7 @@ PYTHONPATH=src .venv/bin/python -m uvicorn --factory convertiq.api:create_app --
 cd ../web && npm install && NEXT_PUBLIC_API_URL=http://localhost:8000 npm run dev
 cd ../backend && .venv/bin/python -m pytest
 ```
-Environment variables are listed in `.env.example`.
+Environment variables are listed in `.env.example`. Search Console additionally needs `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `CONVERTIQ_WEB_URL` on the API.
 
 ## Tested on live public stores
 `backend/scripts/compat.py` runs the real audit on live stores and writes `results/compat.json`. Last run:
@@ -98,14 +130,15 @@ So 8 of 11 stores gave a full audit, 2 gave a site-only result with the score wi
 - **Not measured:** the quality or business impact of a real model's recommendations, which needs a live model and human judgement.
 
 ## Honest limits
-- Scheduled reads and alerts need a running worker (embedded thread or `python -m convertiq.worker`). Alerts are shown in the app only; no email is sent. Rules, similarity and alert thresholds are tuned on planted and fixture stores, not measured on many real stores.
-- Competitor comparison covers public catalog numbers only (product count, median price, share in stock) and is a rough guide.
-- The audit reads public pages. It has no traffic or sales data and cannot say what an issue costs. The snippet provides that.
-- Sites that block automated visitors or render products only with JavaScript give a thinner audit, and the result says what could not be read.
-- A/B tests need real traffic. With little traffic the referee reports "keep running" instead of a winner, and it will not call a result early.
-- Experiment changes are applied in the browser after page load, so a brief flash of the original is possible.
-- The voice features were verified in a browser with scripted speech and a fake model, and with the browser voice. The neural Gemini voice, Hindi wording and the open-question loop have not been listened to or read with a real key in production. The tour shows the store's real page in a sandboxed, script-free frame fetched by the API (scripts removed); pages that only draw with JavaScript fall back to a screenshot (needs an optional headless browser, `CONVERTIQ_CAPTURE`) or to a drawing from the scanned data.
-- Single-process in-memory rate limiting, which is right for one Railway service and not for many replicas.
-- The AI agent only writes suggestions. Verdict text is still a template. The evaluation covers the audit rules and the agent's guardrails on synthetic stores; there is no eval yet of a real model's recommendation quality, and none of the referee on synthetic flawed experiments beyond its unit tests.
-- The live step trace is held in memory by the API process while an audit runs (right for one Railway service, not for several replicas); the finished trace is saved with the audit.
-- Some large retail sites (for example Nike, Bata, Zara) returned no products or pages to the audit when tested: they block automated visitors or render products only with JavaScript.
+- **No traffic or sales data from a public URL.** The audit cannot say what an issue costs, which fix will lift conversion, or how many people visit. Storefront health is a count of passed checks. The tracking snippet or Search Console supply real numbers once connected.
+- **Competitor suggestions are AI-proposed.** Code checks that each one loads and looks like a store, but whether it truly competes with you is the owner's call. Compare and the price benchmark use public catalog facts that differ by currency, catalog size and how each store lists products. Rough guides, not a ranking.
+- **Signals need two completed reads** and show observed changes, not demand.
+- Rules, similarity and alert thresholds are tuned on planted and fixture stores and a handful of live ones, not measured across many real stores. There is no eval of how good a real model's recommendations or wording are.
+- Sites that block automated visitors or render products only with JavaScript give a thinner audit, and the result says what could not be read. Some large retail sites (for example Nike, Bata, Zara) returned no products or pages when tested.
+- A/B tests need real traffic. With little traffic the referee says "keep running" instead of naming a winner. Changes are applied after page load, so a brief flash of the original is possible.
+- Scheduled reads and alerts need a running worker (embedded thread or `python -m convertiq.worker`). Alerts are shown in the app only; no email is sent.
+- The voice features were verified in a browser with scripted speech, a fake model and the browser voice. The neural Gemini voice, Hindi wording, live competitor search and the open-question loop have not been listened to or read with a real key in production.
+- The tour shows the store's real page in a sandboxed, script-free frame fetched by the API; pages that only draw with JavaScript fall back to a screenshot (optional headless browser, `CONVERTIQ_CAPTURE`) or to a drawing from the scanned data.
+- Rate limiting and the live audit trace are in memory unless `CONVERTIQ_REDIS_URL` is set, which is right for one Railway service and not for many replicas.
+
+Next steps, measured latency findings and the feature roadmap: `docs/IMPROVEMENT_SPEC.md`.
