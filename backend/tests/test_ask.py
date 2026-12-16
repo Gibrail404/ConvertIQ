@@ -86,7 +86,8 @@ def test_traffic_without_tracking_does_not_invent_numbers(client, user, scanned)
 
 def test_named_product_lookup(client, user, scanned):
     r = A(client, user, scanned, "tell me about Classic Cotton Tee 1")
-    assert r["source"] == "rules" and r["cards"][0]["items"][0]["title"].startswith("Classic Cotton Tee")
+    assert r["source"] == "rules" and "Classic Cotton Tee" in r["answer"]
+    assert r["cards"] == []        # the fixture product has no picture, and cards are only shown for products that have one
 
 
 def test_open_question_without_a_key_says_what_it_can_do(client, user, scanned):
