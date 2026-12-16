@@ -105,26 +105,7 @@ export function TourPlayer({ steps, imageUrl, pageHtml, audioFor, fixHref, onClo
     const words = step.say.split(/\s+/).length, readMs = Math.max(3500, words * 380 / speed);
     let cancelled = false, raf = 0;
     const after = (ms: number) => { setOrb("idle"); timer.current = setTimeout(() => { if (!cancelled) next(); }, ms); };
-    (async () => {
-      if (voice === "neural" && audioFor) {
-        setOrb("thinking");
-        const url = await clip(step.n);
-        if (cancelled) return;
-        if (url) {
-          const a = new Audio(url); a.playbackRate = speed; audio.current = a;
-          try {                                                       // the orb follows the real loudness of the voice
-            if (!ac.current) { const ctx = new AudioContext(); const an = ctx.createAnalyser(); an.fftSize = 256; an.connect(ctx.destination); ac.current = { ctx, an }; }
-            const src = ac.current.ctx.createMediaElementSource(a); src.connect(ac.current.an); void ac.current.ctx.resume();
-            const buf = new Uint8Array(ac.current.an.frequencyBinCount);
-            const tick = () => { ac.current?.an.getByteFrequencyData(buf); level.current = Math.min(1, buf.reduce((x, y) => x + y, 0) / buf.length / 70); raf = requestAnimationFrame(tick); };
-            tick();
-          } catch { const sim = () => { level.current = 0.3 + Math.random() * 0.4; raf = window.setTimeout(sim, 120) as unknown as number; }; sim(); }
-          a.onended = () => { cancelAnimationFrame(raf); level.current = 0; after(450); };
-          a.play().then(() => setOrb("speaking")).catch(() => after(readMs));
-          void clip(step.n + 1);                                      // fetch the next sentence while this one plays
-          return;
-        }
-      }
+    const browserSay = () => {
       if (voice !== "off" && typeof window !== "undefined" && window.speechSynthesis) {
         const u = new SpeechSynthesisUtterance(step.say); u.rate = speed; u.lang = speechLang(lang); const bv = browserVoice(lang); if (bv) u.voice = bv;
         u.onstart = () => setOrb("speaking"); u.onboundary = () => { level.current = 0.45 + Math.random() * 0.45; setTimeout(() => { level.current *= 0.4; }, 110); };
@@ -132,6 +113,37 @@ export function TourPlayer({ steps, imageUrl, pageHtml, audioFor, fixHref, onClo
         window.speechSynthesis.cancel(); window.speechSynthesis.speak(u); return;
       }
       setOrb("speaking"); after(readMs + 600);
+    };
+    (async () => {
+      if (voice === "neural" && audioFor) {
+        setOrb("thinking");
+        // never wait forever for the neural voice: after 15s the browser voice takes over
+        const url = await Promise.race([clip(step.n), new Promise<null>((r) => setTimeout(() => r(null), 15000))]);
+        if (cancelled) return;
+        if (url) {
+          const a = new Audio(url); a.playbackRate = speed; audio.current = a;
+          let routed = false;
+          try {                                                       // the orb follows the real loudness of the voice
+            if (!ac.current) { const ctx = new AudioContext(); const an = ctx.createAnalyser(); an.fftSize = 256; an.connect(ctx.destination); ac.current = { ctx, an }; }
+            await Promise.race([ac.current.ctx.resume(), new Promise((r) => setTimeout(r, 800))]);
+            if (cancelled) return;
+            if (ac.current.ctx.state === "running") {                 // a suspended context would mute the clip and stall it
+              const src = ac.current.ctx.createMediaElementSource(a); src.connect(ac.current.an);
+              const buf = new Uint8Array(ac.current.an.frequencyBinCount);
+              const tick = () => { ac.current?.an.getByteFrequencyData(buf); level.current = Math.min(1, buf.reduce((x, y) => x + y, 0) / buf.length / 70); raf = requestAnimationFrame(tick); };
+              tick(); routed = true;
+            }
+          } catch { /* fall through to the simulated level */ }
+          if (!routed) { const sim = () => { level.current = 0.3 + Math.random() * 0.4; raf = window.setTimeout(sim, 120) as unknown as number; }; sim(); }
+          a.onended = () => { cancelAnimationFrame(raf); level.current = 0; after(450); };
+          let started = false;
+          const guard = setTimeout(() => { if (!started && !cancelled) { cancelAnimationFrame(raf); clearTimeout(raf); a.pause(); audio.current = null; browserSay(); } }, 6000);
+          a.play().then(() => { started = true; clearTimeout(guard); setOrb("speaking"); }).catch(() => { clearTimeout(guard); started = true; after(readMs); });
+          void clip(step.n + 1);                                      // fetch the next sentence while this one plays
+          return;
+        }
+      }
+      browserSay();
     })();
     return () => { cancelled = true; cancelAnimationFrame(raf); stop(); };
   }, [i, playing, voice, speed, done, step, audioFor, next, stop, clip, lang]);
