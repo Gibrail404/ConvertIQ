@@ -283,8 +283,3 @@ table { border-collapse:separate; border-spacing:0; } th { color:var(--muted); f
 /* ---------- tour: the store's real page in a frame ---------- */
 .live-box { position:absolute; inset:0; overflow:hidden; background:#fff; } .live-frame { border:0; transform-origin:0 0; position:absolute; left:0; top:0; background:#fff; pointer-events:none; }
 .tour-note.live { background:rgba(0,0,0,.55); color:#fff; }
-
-/* ---------- weekly briefing ---------- */
-.ov-weekly { border:1px solid var(--line, rgba(127,127,127,.25)); border-radius:14px; padding:14px 18px; margin:14px 0; }
-.ov-weekly header { display:flex; align-items:center; justify-content:space-between; gap:12px; } .ov-weekly h2 { margin:0; font-size:1rem; }
-.ov-weekly ul { margin:8px 0 0; padding-left:18px; display:grid; gap:4px; }
