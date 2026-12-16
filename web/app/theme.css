@@ -175,7 +175,7 @@ table { border-collapse:separate; border-spacing:0; } th { color:var(--muted); f
 .modal-back:has(.anat-modal) { z-index:80; }
 
 /* ---------- hover detail card ---------- */
-.hover-detail { position:fixed; z-index:90; pointer-events:none; background:var(--panel); border:1px solid var(--line-2); border-radius:18px; overflow:hidden; box-shadow:0 26px 70px rgba(0,0,0,.5), 0 0 0 1px var(--glow); animation:pop .22s var(--ease) both; }
+.hover-detail { position:fixed; z-index:300; pointer-events:none; background:var(--panel); border:1px solid var(--line-2); border-radius:18px; overflow:hidden; box-shadow:0 26px 70px rgba(0,0,0,.5), 0 0 0 1px var(--glow); animation:pop .22s var(--ease) both; }
 .hd-img { aspect-ratio:16/11; background:var(--neutral-bg); } .hd-img .photo { width:100%; height:100%; object-fit:cover; }
 .hd-body { display:flex; flex-direction:column; gap:6px; padding:14px; } .hd-title { font-size:15px; letter-spacing:-.01em; line-height:1.3; } .hd-price { color:var(--muted); font-size:13px; }
 .hd-facts { list-style:none; margin:6px 0 2px; padding:0; display:grid; gap:5px; } .hd-facts li { display:flex; align-items:center; gap:8px; font-size:13px; } .hd-facts li span { margin-left:auto; color:var(--muted); } .hd-facts i { width:8px; height:8px; border-radius:50%; background:var(--good); } .hd-facts .warn i { background:var(--sim); } .hd-facts .bad i { background:var(--high); }
