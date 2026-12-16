@@ -100,6 +100,11 @@ Next for this feature: mobile frame, scroll through several elements on one page
 * Compare tab: your store next to up to 5 competitors (public catalog facts, owner consent): products, median price, in stock, thin descriptions, few images, main photo, description length, with plain gap sentences. Numbers come from stored reads only.
 * Setup: guides for Shopify (custom pixel, includes checkout), WooCommerce, BigCommerce, Wix/Squarespace and custom sites. "Check it is working" now also shows which events arrived (visits, add to cart, purchases). The Shopify pixel code is written to Shopify's documented customer-events API but has not been run on a live Shopify store yet.
 
+### Signals (works on a public URL), done
+
+* `GET /v1/stores/{id}/signals`: compares the last two reads of a store: price cuts and rises (1% or more), sold out, back in stock, new and removed products, plus a trend of product count, in-stock share and median price. New and removed products are reported only when both reads were complete. No model call, no new fetch.
+* It shows observed facts, never visits or sales. Competitors still keep summary numbers only (see Compare).
+
 ## 6. Suggested order
 
 1. Client cache, summary endpoint, gzip, region move (days, biggest felt improvement).

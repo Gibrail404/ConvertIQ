@@ -152,3 +152,6 @@ export type Tour = { id: string; polished: boolean; ai: { calls?: number; accept
 
 export type AskCard = { type: "products"; items: CatalogProduct[] } | { type: "priorities"; items: { id: string; key: string; title: string; severity: string; affected: number; of_total: number; effort: number; action: string }[] };
 export type AskAnswerT = { id: string; answer: string; say: string; cards: AskCard[]; actions: { label: string; href: string }[]; source: "rules" | "ai" | "cache" | "fallback"; lang?: "en" | "hi"; intent: string | null; tools: { name: string; args: Record<string, unknown> }[]; ai: { calls?: number; prompt_tokens?: number; output_tokens?: number }; ms: number };
+
+export type SignalRow = { title: string; url: string; image: string | null; currency: string | null; price?: number | null; was?: number; now?: number; change?: number };
+export type SignalsT = { has_data: boolean; reads: number; since?: string; until?: string; complete?: boolean; compared?: number; counts?: Record<"price_down" | "price_up" | "sold_out" | "back_in_stock" | "new" | "removed", number>; items?: Record<string, SignalRow[]>; trend: { at: string; products: number; price_median: number | null; in_stock_share: number | null }[] };

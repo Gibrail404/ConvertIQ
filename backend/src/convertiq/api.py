@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import ask_api, walkthrough_api, agent as agent_mod, crawl as crawl_mod, intel as intel_mod, monitor as monitor_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, gsc, referee, stats
+from . import ask_api, walkthrough_api, agent as agent_mod, crawl as crawl_mod, intel as intel_mod, monitor as monitor_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, gsc, referee, signals as signals_mod, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
@@ -501,6 +501,11 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         return {"run_id": run.id, "total": total, "items": [{"id": p.id, "title": p.title, "url": p.url, "price": p.price, "currency": p.currency, "in_stock": p.in_stock, "images": p.images, "image": p.image,
                                                              "variants": p.variants, "description_words": p.description_words, "vendor": p.vendor, "product_type": p.product_type,
                                                              "attributes": p.attributes, "issues": issues(p)} for p in rows]}
+
+    @app.get("/v1/stores/{store_id}/signals")
+    def store_signals(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        return signals_mod.build(s, st.id)
 
     @app.get("/v1/stores/{store_id}/collections")
     def store_collections(store_id: str, s=Depends(db), user: User = Depends(current_user)):

@@ -320,3 +320,8 @@ table { border-collapse:separate; border-spacing:0; } th { color:var(--muted); f
 .scard-title { display:flex; align-items:center; gap:10px; } .scard-title .avatar { border-radius:8px; box-shadow:none; padding:3px; } .cmp-head { display:inline-flex; align-items:center; gap:8px; } .cmp-head .avatar { border-radius:8px; box-shadow:none; padding:3px; }
 
 .cmp thead th .cmp-head { display:inline-flex; } .cmp thead th .cmp-head .avatar { display:grid; font-size:13px; }
+
+/* ---------- signals ---------- */
+.sig-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; margin:14px 0; } .sig-tile { padding:14px 16px; border-radius:16px; background:var(--panel-2); border:1px solid var(--line); display:flex; flex-direction:column; gap:2px; } .sig-tile b { font-size:26px; letter-spacing:-.02em; } .sig-tile span { color:var(--muted); font-size:13px; }
+.sig-tile.good b { color:var(--good); } .sig-tile.warn b { color:var(--sim); } .sig-tile.open b { color:var(--accent); }
+.sig-trend { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:18px; margin-bottom:14px; } .sig-spark { display:grid; gap:2px; } .sig-spark b { font-size:20px; } .sig-spark svg { width:100%; height:34px; margin-top:4px; } .sig-spark path { fill:none; stroke:var(--accent); stroke-width:2; }

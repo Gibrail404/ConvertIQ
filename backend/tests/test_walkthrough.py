@@ -224,3 +224,19 @@ def test_competitor_side_by_side_rows_and_plain_gaps():
 def test_store_carries_its_logo_for_the_brand_mark(client, user, scanned):
     st = client.get(f"/v1/stores/{scanned}", headers=user).json()
     assert "logo" in st            # None when the page names no logo; the app then falls back to the favicon and then a letter
+
+
+def test_market_signals_compare_two_reads_and_never_invent_removals():
+    from convertiq import signals
+    old = [{"title": "A", "url": "/a", "price": 100.0, "in_stock": True}, {"title": "B", "url": "/b", "price": 50.0, "in_stock": False}, {"title": "C", "url": "/c", "price": 10.0, "in_stock": True}]
+    new = [{"title": "A", "url": "/a", "price": 80.0, "in_stock": False}, {"title": "B", "url": "/b", "price": 50.4, "in_stock": True}, {"title": "D", "url": "/d", "price": 5.0, "in_stock": True}]
+    full = signals.diff(old, new, complete=True)
+    assert full["counts"] == {"price_down": 1, "price_up": 0, "sold_out": 1, "back_in_stock": 1, "new": 1, "removed": 1}      # B moved 0.8%: noise
+    assert full["items"]["price_down"][0]["change"] == -0.2
+    part = signals.diff(old, new, complete=False)
+    assert part["counts"]["new"] == 0 and part["counts"]["removed"] == 0 and part["counts"]["sold_out"] == 1   # a partial read cannot say what is gone
+
+
+def test_signals_need_two_reads(client, user, scanned):
+    r = client.get(f"/v1/stores/{scanned}/signals", headers=user).json()
+    assert r["has_data"] is False and r["reads"] == 1

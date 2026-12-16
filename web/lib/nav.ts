@@ -8,6 +8,7 @@ export const STORE_TABS: { path: string; label: string; hint: string }[] = [
   { path: "/merch", label: "Collections", hint: "Collections and duplicate products" },
   { path: "/tests", label: "Tests", hint: "Test ideas and A/B tests" },
   { path: "/compare", label: "Compare", hint: "Your store next to competitors" },
+  { path: "/signals", label: "Signals", hint: "What changed on the public site" },
   { path: "/monitor", label: "Monitoring", hint: "Schedule, alerts, competitors" },
   { path: "/setup", label: "Setup", hint: "Visitor tracking and platform link" },
 ];
