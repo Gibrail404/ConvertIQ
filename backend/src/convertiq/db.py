@@ -446,6 +446,15 @@ class Competitor(Base):
     __table_args__ = (UniqueConstraint("store_id", "host", name="uq_competitor_host"),)
 
 
+class CompetitorSuggestion(Base):
+    """The stores found for this store by the last "find competitors" search, kept so the page opens instantly and a search is never repeated by accident."""
+    __tablename__ = "competitor_suggestions"
+    store_id: Mapped[str] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), primary_key=True)
+    items: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    dropped: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
 class CompetitorSnapshot(Base):
     __tablename__ = "competitor_snapshots"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

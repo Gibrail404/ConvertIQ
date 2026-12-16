@@ -269,3 +269,34 @@ def test_tour_names_real_products_and_reads_differently_per_store():
     b = wt.build_script("https://y.test", None, 30, ops, None, "en", None, {"name": "y.test", "collections": 3, "no_price": 12, "few_images": 20, "thin_description": 2, "out_of_stock": 0}, {})
     assert "For example Blue Laces and Ashtray." in a[1]["say"] and a[1]["page_url"].endswith("/blue-laces")
     assert a[0]["say"] != b[0]["say"] and "x.test" in a[0]["say"] and "82 percent are in stock" in a[0]["say"] and "1 fix found" in a[0]["say"]
+
+
+def test_competitor_search_checks_everything_the_model_names(client, user, scanned, monkeypatch):
+    from convertiq import discover
+    reply = {"candidates": [{"content": {"parts": [{"text": '{"competitors": [{"name": "Rival One", "url": "https://rival-one.test", "why": "same sneakers"}, '
+             '{"name": "Amazon", "url": "https://www.amazon.in/x", "why": "marketplace"}, {"name": "Blog", "url": "https://blog.test", "why": "reviews"}, '
+             '{"name": "Rival Two", "url": "rival-two.test/shop", "why": "same price band"}]}'}]}}]}
+    seen = {}
+
+    class Model:
+        def __call__(self, contents, tools, system):
+            seen["tools"] = tools
+            return reply
+    client.app.state.llm_override = Model()
+    monkeypatch.setattr(discover, "verify", lambda u: None if "blog" in u else {"url": "https://" + discover.host_of(discover.normalise_store_url(u)), "platform": "Shopify", "title": "T"})
+    r = client.post(f"/v1/stores/{scanned}/competitors/discover", headers=user)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert seen["tools"] == [{"google_search": {}}]
+    assert [x["host"] for x in d["items"]] == ["rival-one.test", "rival-two.test"]       # marketplace and non-store dropped
+    assert d["dropped"]["marketplace_or_self"] == 1 and d["dropped"]["not_a_store"] == 1
+    # stored: opening the page again costs nothing, and a store already added disappears from the list
+    assert client.get(f"/v1/stores/{scanned}/competitors/suggestions", headers=user).json()["items"][0]["host"] == "rival-one.test"
+    client.post(f"/v1/stores/{scanned}/competitors", json={"url": "https://rival-one.test", "consent": True}, headers=user)
+    assert [x["host"] for x in client.get(f"/v1/stores/{scanned}/competitors/suggestions", headers=user).json()["items"]] == ["rival-two.test"]
+
+
+def test_competitor_search_needs_a_key(client, user, scanned):
+    client.app.state.llm_override = None
+    r = client.post(f"/v1/stores/{scanned}/competitors/discover", headers=user)
+    assert r.status_code == 409 and "Gemini key" in r.json()["detail"]

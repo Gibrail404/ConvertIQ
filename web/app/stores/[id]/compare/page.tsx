@@ -1,11 +1,12 @@
 "use client";
-import { use, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { useSession } from "@/components/providers";
 import { call, fmtWhen, useApi, type CompetitorT, type Store } from "@/lib/api";
 import { BrandMark, EmptyViz, ErrorBox, ICONS, Loading, PageHeader } from "@/components/ui";
 
 type Mine = Record<string, number | null> | null;
 type Data = { yours: Mine; items: CompetitorT[] };
+type Sug = { items: { url: string; host: string; name: string; why: string; platform: string }[]; searched: string | null; can_search: boolean; caveat: string; dropped: { asked: number } | null };
 
 const fmt = (v: number | null | undefined, kind: string) => v == null ? "–" : kind === "pct" ? `${Math.round(v * 100)}%` : kind === "money" ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : v.toLocaleString();
 
@@ -21,6 +22,22 @@ export default function ComparePage({ params }: { params: Promise<{ id: string }
   const { session } = useSession();
   const { data, error, loading, reload } = useApi<Data>(session.token, `/v1/stores/${id}/competitors`, { pollMs: 4000, poll: (d) => d.items.some((c) => c.last_status === "pending") });
   const store = useApi<Store>(session.token, `/v1/stores/${id}`);
+  const sug = useApi<Sug>(session.token, `/v1/stores/${id}/competitors/suggestions`);
+  const [finding, setFinding] = useState(false), [findErr, setFindErr] = useState<string | null>(null), auto = useRef(false);
+  async function findThem() {
+    setFinding(true); setFindErr(null);
+    try { await call(session.token, `/v1/stores/${id}/competitors/discover`, { method: "POST" }); sug.reload(); } catch (x) { setFindErr((x as Error).message); } finally { setFinding(false); }
+  }
+  // the first time the page opens with nobody to compare, ConvertIQ searches by itself
+  useEffect(() => {
+    if (auto.current || !sug.data || !data) return;
+    if (sug.data.can_search && !sug.data.searched && data.items.length === 0) { auto.current = true; void findThem(); }
+  }, [sug.data, data]);   // eslint-disable-line react-hooks/exhaustive-deps
+  async function addFound(host: string, u: string) {
+    setBusy(true); setMsg(null);
+    try { await call(session.token, `/v1/stores/${id}/competitors`, { method: "POST", body: { url: u, consent: true } }); setMsg(`${host} added. The first read takes about a minute.`); reload(); sug.reload(); }
+    catch (x) { setMsg((x as Error).message); } finally { setBusy(false); }
+  }
   const [url, setUrl] = useState(""), [consent, setConsent] = useState(false), [msg, setMsg] = useState<string | null>(null), [busy, setBusy] = useState(false);
   async function add(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null);
@@ -33,6 +50,22 @@ export default function ComparePage({ params }: { params: Promise<{ id: string }
   return (
     <>
       <PageHeader title="Compare" lede="Your store next to the stores you compete with. Public catalog facts only, read politely, and only stores you choose." />
+      <section className="card cmp-found">
+        <div className="cmp-found-head">
+          <div><h3>Stores like yours</h3><p className="muted small">{finding ? "Searching the web for stores that sell what you sell…" : sug.data?.searched ? sug.data.caveat : sug.data?.can_search === false ? "ConvertIQ searches the web with your Gemini model. Add your Gemini key in Settings and it finds your competitors for you." : "Let ConvertIQ search the web for your competitors."}</p></div>
+          <button type="button" className="btn" onClick={findThem} disabled={finding || sug.data?.can_search === false}>{finding ? "Searching" : sug.data?.searched ? "Search again" : "Find competitors"}</button>
+        </div>
+        {findErr && <p role="alert" className="muted small">{findErr}</p>}
+        {finding && <div className="ghosts" aria-hidden="true">{Array.from({ length: 3 }, (_, i) => <div key={i} className="ghost"><span /><i /><i /></div>)}</div>}
+        {!finding && sug.data?.searched && sug.data.items.length === 0 && <p className="muted small">Nothing new that passed the checks{sug.data.dropped ? ` (${sug.data.dropped.asked} names found, the rest were marketplaces, not stores, or already added)` : ""}. Add a store by its address below.</p>}
+        <ul className="cmp-found-list">{(finding ? [] : sug.data?.items ?? []).map((x) => (
+          <li key={x.host}>
+            <BrandMark host={x.host} size={34} />
+            <div className="cmp-found-main"><a href={x.url} target="_blank" rel="noreferrer"><b>{x.name || x.host}</b></a> <span className="muted small">{x.host}{x.platform ? ` · ${x.platform}` : ""}</span><p className="muted small">{x.why}</p></div>
+            <button type="button" className="btn primary" disabled={busy || comps.length >= 5} onClick={() => addFound(x.host, x.url)} title="I may compare this store's public prices and catalog">Compare</button>
+          </li>))}</ul>
+        {(sug.data?.items.length ?? 0) > 0 && <p className="muted small">Pressing Compare confirms this is a public store and you may compare its public prices and catalog. Public pages only, read politely.</p>}
+      </section>
       <section className="card">
         <form className="cmp-add" onSubmit={add}>
           <input className="input" type="url" required placeholder="https://their-store.com" aria-label="Competitor store address" value={url} onChange={(e) => setUrl(e.target.value)} />

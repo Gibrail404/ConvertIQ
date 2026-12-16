@@ -325,3 +325,11 @@ table { border-collapse:separate; border-spacing:0; } th { color:var(--muted); f
 .sig-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; margin:14px 0; } .sig-tile { padding:14px 16px; border-radius:16px; background:var(--panel-2); border:1px solid var(--line); display:flex; flex-direction:column; gap:2px; } .sig-tile b { font-size:26px; letter-spacing:-.02em; } .sig-tile span { color:var(--muted); font-size:13px; }
 .sig-tile.good b { color:var(--good); } .sig-tile.warn b { color:var(--sim); } .sig-tile.open b { color:var(--accent); }
 .sig-trend { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:18px; margin-bottom:14px; } .sig-spark { display:grid; gap:2px; } .sig-spark b { font-size:20px; } .sig-spark svg { width:100%; height:34px; margin-top:4px; } .sig-spark path { fill:none; stroke:var(--accent); stroke-width:2; }
+.cmp-found{margin-bottom:var(--gap,16px)}
+.cmp-found-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+.cmp-found-head h3{margin:0 0 4px}
+.cmp-found-list{list-style:none;margin:14px 0 6px;padding:0;display:grid;gap:10px}
+.cmp-found-list li{display:flex;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface-2,transparent)}
+.cmp-found-main{flex:1;min-width:0}.cmp-found-main p{margin:2px 0 0}
+.cmp-found .ghosts{margin-top:12px}
+.cmp-found-head .btn{white-space:nowrap}

@@ -7,9 +7,9 @@ from typing import Any
 from fastapi import BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 
-from . import monitor as monitor_mod, fixes as fix_mod, verify as verify_mod, analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
+from . import ask as ask_mod, discover as discover_mod, monitor as monitor_mod, fixes as fix_mod, verify as verify_mod, analysis, diagnose as diagnose_mod, merch as merch_mod, opportunities as opp_mod, rules as R, similarity
 from .referee import pct as referee_pct
-from .db import Alert, BrandGuidelines, Competitor, CompetitorSnapshot, Schedule, Store, Fix, Verification, ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
+from .db import Alert, BrandGuidelines, Competitor, CompetitorSnapshot, CompetitorSuggestion, UserSecret, now, Schedule, Store, Fix, Verification, ClusterDismissal, Opportunity, Finding, PageSignal, ProductCluster, ScoreSnapshot, StoreCollection, StoreEdge, StoreProduct, User
 
 SEO_CATEGORIES = [
     ("Titles", ["seo.missing_title", "seo.title_length", "seo.duplicate_title"]),
@@ -541,6 +541,43 @@ def register(app, ctx: SimpleNamespace) -> None:
         s.commit()
         ctx.submit(bg, "competitor", {"competitor_id": c.id}, f"competitor:{c.id}:first")
         return comp_out(s, c, None)
+
+    def suggestions_out(s, st: Store) -> dict[str, Any]:
+        row = s.get(CompetitorSuggestion, st.id)
+        taken = set(s.scalars(select(Competitor.host).where(Competitor.store_id == st.id)))
+        sec = s.get(UserSecret, st.user_id)
+        return {"items": [x for x in (row.items if row else []) if x["host"] not in taken], "searched": row.created.isoformat() if row else None, "dropped": row.dropped if row else None,
+                "can_search": bool(sec and sec.llm_key_enc) or app.state.llm_override is not None,
+                "caveat": "Found by an AI web search and then checked by ConvertIQ: each one loads and looks like a store. Whether it truly competes with you is your call."}
+
+    @app.get("/v1/stores/{store_id}/competitors/suggestions")
+    def competitor_suggestions(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        return suggestions_out(s, own_store(store_id, user, s))
+
+    @app.post("/v1/stores/{store_id}/competitors/discover")
+    def discover_competitors(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        llm, calls = ctx.llm_for(s, user.id)
+        if llm is None:
+            raise HTTPException(409, "Finding competitors uses a web search by your Gemini model. Add your Gemini key in Settings, or add a store by its address.")
+        if not ctx.limiter.allow("discover:" + user.id, 6, 3600):
+            raise HTTPException(429, "You searched a few times already. Try again in a while.")
+        run = readable_run(s, st.id)
+        facts = ask_mod.store_facts(s, run.id) if run else {}
+        types = [t for t, in s.execute(select(StoreProduct.product_type).where(StoreProduct.run_id == run.id, StoreProduct.product_type.is_not(None)).group_by(StoreProduct.product_type).order_by(func.count().desc()).limit(8))] if run else []
+        taken = set(s.scalars(select(Competitor.host).where(Competitor.store_id == st.id)))
+        try:
+            items, dropped = discover_mod.find(llm, st.host, st.name or "", facts, [t for t in types if t], taken)
+        except Exception:
+            raise HTTPException(502, "The search did not finish. Try again in a moment.") from None
+        ctx.record_calls(s, user.id, calls)
+        row = s.get(CompetitorSuggestion, st.id)
+        if row:
+            row.items, row.dropped, row.created = items, dropped, now()
+        else:
+            s.add(CompetitorSuggestion(store_id=st.id, items=items, dropped=dropped))
+        s.commit()
+        return suggestions_out(s, st)
 
     def my_numbers(s, st) -> dict[str, Any] | None:
         run = readable_run(s, st.id)
