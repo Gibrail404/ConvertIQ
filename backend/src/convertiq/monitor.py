@@ -118,8 +118,39 @@ def after_crawl(sm, run_id: str, delay: float = 0.25, fetcher=None) -> int:
 def stats_of(products: list[Any]) -> dict[str, Any]:
     prices = [p.price for p in products if p.price]
     known = [p for p in products if p.in_stock is not None]
-    return {"products": len(products), "priced": len(prices), "price_median": round(statistics.median(prices), 2) if prices else None, "price_min": min(prices) if prices else None, "price_max": max(prices) if prices else None,
-            "in_stock_share": round(sum(1 for p in known if p.in_stock) / len(known), 3) if known else None}
+    n = len(products)
+    share = lambda k: round(sum(1 for p in products if k(p)) / n, 3) if n else None            # noqa: E731
+    words = sorted(getattr(p, "description_words", 0) or 0 for p in products)
+    return {"products": n, "priced": len(prices), "price_median": round(statistics.median(prices), 2) if prices else None, "price_min": min(prices) if prices else None, "price_max": max(prices) if prices else None,
+            "in_stock_share": round(sum(1 for p in known if p.in_stock) / len(known), 3) if known else None,
+            "thin_share": share(lambda p: (getattr(p, "description_words", 0) or 0) < 30), "few_images_share": share(lambda p: (getattr(p, "images", 0) or 0) < 3),
+            "photo_share": share(lambda p: bool(getattr(p, "image", None))), "words_median": words[len(words) // 2] if words else None}
+
+
+# metric, label, kind, better ("high" or "low"): the rows of the side-by-side
+COMPARE_ROWS = [("products", "Products", "count", None), ("price_median", "Median price", "money", None), ("in_stock_share", "In stock", "pct", "high"),
+                ("thin_share", "Thin descriptions (under 30 words)", "pct", "low"), ("few_images_share", "Fewer than 3 images", "pct", "low"),
+                ("photo_share", "Have a main photo", "pct", "high"), ("words_median", "Median description length (words)", "count", "high")]
+
+
+def gaps(mine: dict[str, Any] | None, theirs: dict[str, Any] | None, host: str) -> list[str]:
+    """Plain sentences about where a competitor is ahead, from the two sets of numbers only. Empty when nothing is clearly ahead."""
+    if not mine or not theirs:
+        return []
+    out: list[str] = []
+    for m, label, _kind, better in COMPARE_ROWS:
+        a, b = mine.get(m), theirs.get(m)
+        if better is None or a is None or b is None:
+            continue
+        if better == "high" and b - a >= 0.1 * max(abs(a), 0.01) + (0.05 if m.endswith("share") else 0):
+            out.append(f"{host} is ahead on {label.lower()}: {_fmt(b, m)} against your {_fmt(a, m)}.")
+        elif better == "low" and a - b >= 0.05 and a > b:
+            out.append(f"{host} has fewer products with {label.lower()}: {_fmt(b, m)} against your {_fmt(a, m)}.")
+    return out[:4]
+
+
+def _fmt(v: float, metric: str) -> str:
+    return f"{round(v * 100)}%" if metric.endswith("share") else f"{v:g}"
 
 
 def competitor_changes(prev: dict[str, Any] | None, cur: dict[str, Any]) -> list[str]:

@@ -4,37 +4,62 @@ import { useSession } from "@/components/providers";
 import { SERVER, call, useApi, type Store } from "@/lib/api";
 import { Chip, ErrorBox, Loading, PageHeader } from "@/components/ui";
 
-const GUIDE: Record<string, string[]> = {
-  shopify: ["In Shopify admin open Online Store, then Themes.", "Click the three dots next to your live theme, then Edit code.", "Open layout/theme.liquid and paste the snippet just before </head>. Save."],
-  woocommerce: ["In WordPress install the free plugin WPCode (or Insert Headers and Footers).", "Add a new snippet of type HTML, location Site Wide Header, and paste the snippet.", "Save and activate it."],
-  other: ["Paste the snippet just before the closing </head> tag on every page of your site.", "For custom events call window.convertiq.track('purchase', { value: 49.9 }) after an order."],
+type Plat = "shopify" | "woocommerce" | "bigcommerce" | "wix" | "other";
+const PLATS: { id: Plat; label: string }[] = [{ id: "shopify", label: "Shopify" }, { id: "woocommerce", label: "WooCommerce" }, { id: "bigcommerce", label: "BigCommerce" }, { id: "wix", label: "Wix / Squarespace" }, { id: "other", label: "Other" }];
+const GUIDE: Record<Plat, string[]> = {
+  shopify: ["Shopify runs your theme code on the shop, but not on the checkout, so a theme snippet misses purchases. Use a custom pixel instead: it sees the whole journey, checkout included.", "In Shopify admin open Settings, then Customer events, then Add custom pixel. Name it ConvertIQ.", "Paste the pixel code below, click Save, then Connect.", "Place a test order or open a product page, then press Check it is working."],
+  woocommerce: ["In WordPress install the free plugin WPCode (or Insert Headers and Footers).", "Add a new snippet of type HTML, location Site Wide Header, and paste the line below. Save and activate.", "Purchases are detected on the order-received page automatically."],
+  bigcommerce: ["In BigCommerce admin open Storefront, then Script Manager, then Create a script.", "Location: Header. Pages: All pages. Script type: Script. Paste the line below (without the script tags is fine too).", "Script Manager also runs on checkout, so purchases are detected on the confirmation page."],
+  wix: ["Wix: Settings, then Custom code, then Add code. Squarespace: Settings, then Advanced, then Code injection, Header.", "Paste the line below, apply it to all pages, place it in the head, and save.", "Checkout pages on these platforms are limited. If purchases do not show, call window.convertiq.track('purchase', { value: 49.9 }) from your confirmation page if you can edit it."],
+  other: ["Paste the line below just before the closing </head> tag on every page of your site.", "After an order, call window.convertiq.track('purchase', { value: 49.9 }) on your confirmation page."],
 };
 
+/** Shopify custom pixel: sends the same events as the snippet, from Shopify's customer events. */
+const pixelCode = (server: string, key: string) => `// ConvertIQ custom pixel
+const KEY = "${key}", API = "${server}";
+function send(type, e, extra) {
+  const body = JSON.stringify({ key: KEY, events: [Object.assign({
+    event_id: (extra && extra.event_id) || (e.id + "-" + type), visitor: e.clientId, type: type,
+    path: (e.context && e.context.document && e.context.document.location && e.context.document.location.pathname) || "/",
+    device: "desktop", ts: new Date().toISOString() }, extra || {})] });
+  fetch(API + "/v1/collect", { method: "POST", body: body, keepalive: true, headers: { "Content-Type": "text/plain" } });
+}
+analytics.subscribe("page_viewed", (e) => send("pageview", e));
+analytics.subscribe("product_viewed", (e) => send("product_view", e, { product: e.data.productVariant.product.handle }));
+analytics.subscribe("product_added_to_cart", (e) => send("add_to_cart", e, { product: e.data.cartLine.merchandise.product.title }));
+analytics.subscribe("checkout_started", (e) => send("begin_checkout", e));
+analytics.subscribe("checkout_completed", (e) => send("purchase", e, { value: e.data.checkout.totalPrice.amount, event_id: "purchase-" + e.data.checkout.order.id }));
+`;
+
+const PLAT_OF: Record<string, Plat> = { shopify: "shopify", woocommerce: "woocommerce", bigcommerce: "bigcommerce", wix: "wix", squarespace: "wix" };
 
 export default function SetupPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { session } = useSession();
   const store = useApi<Store>(session.token, `/v1/stores/${id}`, { pollMs: 3000, poll: (s) => !s.snippet_seen });
-  const [tab, setTab] = useState<"shopify" | "woocommerce" | "other">("shopify");
+  const [tab, setTab] = useState<Plat | null>(null);
   const [copied, setCopied] = useState(false);
   const st = store.data;
-  const [chk, setChk] = useState<{ installed: boolean; reason: string | null } | null>(null), [checking, setChecking] = useState(false);
+  const plat: Plat = tab ?? PLAT_OF[st?.platform ?? ""] ?? "other";
+  const [chk, setChk] = useState<{ installed: boolean; reason: string | null; events?: Record<string, number>; in_page?: boolean } | null>(null), [checking, setChecking] = useState(false);
   async function check() { setChecking(true); try { setChk(await call(session.token, `/v1/stores/${id}/snippet/check`, { method: "POST" })); } catch (e) { setChk({ installed: false, reason: (e as Error).message }); } finally { setChecking(false); } }
   if (store.loading && !st) return <Loading what="Loading" />;
   if (store.error || !st) return <ErrorBox message={store.error ?? "Store not found."} onRetry={store.reload} />;
   const snippet = `<script async src="${SERVER}/v1/snippet.js" data-key="${st.public_key}"></script>`;
+  const pixel = pixelCode(SERVER, st.public_key);
   return (
     <>
       <PageHeader title="Setup" lede="Optional. Turn on real visitor numbers and A/B tests." />
       <div className="dash-grid">
-      <section className="panel"><header className="panel-head"><div><h2>Track visitors</h2><p className="panel-hint">One line in your theme.</p></div></header>
+      <section className="panel"><header className="panel-head"><div><h2>Track visitors</h2><p className="panel-hint">A pixel for Shopify, one line of code for other platforms.</p></div></header>
         <div style={{ height: 8 }} /><div>
           <div className="status-line"><span className={`dot ${st.snippet_seen ? "on" : "pulse"}`} />{st.snippet_seen ? `Snippet detected, ${st.events.toLocaleString()} events received` : "Waiting for the first visit with the snippet"}</div></div>
         <div className="row"><button className="btn primary" type="button" onClick={check} disabled={checking}>{checking ? "Checking your store" : "Check it is working"}</button>
-          {chk && (chk.installed ? <Chip kind="good">Tracking line found on your home page</Chip> : <span className="error-text" role="alert">{chk.reason}</span>)}</div>
-        <div className="tabs">{(["shopify", "woocommerce", "other"] as const).map((t) => <button key={t} type="button" className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t === "other" ? "Other platforms" : t === "shopify" ? "Shopify" : "WooCommerce"}</button>)}</div>
-        <div className="code" role="region" aria-label="Snippet"><button type="button" className="btn copy" onClick={() => { navigator.clipboard?.writeText(snippet); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>{snippet}</div>
-        <ol className="howto-list">{GUIDE[tab].map((x) => <li key={x}>{x}</li>)}</ol>
+          {chk && (chk.installed ? <Chip kind="good">{chk.in_page ? "Tracking line found on your home page" : "Receiving events"}</Chip> : <span className="error-text" role="alert">{plat === "shopify" && !chk.in_page && chk.reason?.includes("tracking line") ? "No events received yet. Save the pixel, open your store or place a test order, then check again." : chk.reason}</span>)}</div>
+        {chk && chk.installed && <div className="row">{[["pageview", "Visits"], ["add_to_cart", "Add to cart"], ["purchase", "Purchases"]].map(([k, label]) => <Chip key={k} kind={chk.events?.[k] ? "good" : "warn"}>{label}: {chk.events?.[k] ? chk.events[k] : "none yet"}</Chip>)}</div>}
+        <div className="tabs">{PLATS.map((t) => <button key={t.id} type="button" className={plat === t.id ? "on" : ""} onClick={() => setTab(t.id)}>{t.label}</button>)}</div>
+        <ol className="howto-list">{GUIDE[plat].map((x) => <li key={x}>{x}</li>)}</ol>
+        <div className="code" role="region" aria-label={plat === "shopify" ? "Custom pixel" : "Snippet"}><button type="button" className="btn copy" onClick={() => { navigator.clipboard?.writeText(plat === "shopify" ? pixel : snippet); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button><pre>{plat === "shopify" ? pixel : snippet}</pre></div>
         <p className="disclaimer">The snippet stores one anonymous visitor id in the browser and collects page, add-to-cart and purchase events. It reads no names, emails or card details.</p>
       </section>
         <Connector storeId={id} platform={st.platform} />

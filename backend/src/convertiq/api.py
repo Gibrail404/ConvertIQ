@@ -378,14 +378,16 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         if not limiter.allow("snipcheck:" + user.id, 20, 600):
             raise HTTPException(429, "Too many checks. Wait a few minutes.")
         from . import safefetch
+        seen = {t: n for t, n in s.execute(select(Event.type, func.count()).where(Event.store_id == st.id, Event.ts >= now() - dt.timedelta(days=30)).group_by(Event.type))}
         try:
             page = safefetch.fetch(st.url)
         except FetchError as e:
-            return {"installed": False, "seen_visit": bool(st.snippet_seen), "reason": "We could not open your store: " + str(e)}
-        found = st.public_key in page.text
-        reason = None if found else ("The tracking line is not on your home page yet. Paste it before the closing head tag of your theme and save, then check again."
+            return {"installed": sum(seen.values()) > 0, "seen_visit": bool(st.snippet_seen), "reason": "We could not open your store: " + str(e), "events": seen, "in_page": False}
+        in_page = st.public_key in page.text
+        found = in_page or sum(seen.values()) > 0       # a Shopify custom pixel never appears in the page HTML
+        reason = None if found else ("The tracking line is not on your home page yet. Add it as the guide below says, then check again."
                                      if page.status < 400 else f"Your store answered with status {page.status}.")
-        return {"installed": found, "seen_visit": bool(st.snippet_seen), "reason": reason}
+        return {"installed": found, "seen_visit": bool(st.snippet_seen), "reason": reason, "events": seen, "in_page": in_page}
 
     @app.delete("/v1/stores/{store_id}")
     def delete_store(store_id: str, s=Depends(db), user: User = Depends(current_user)):

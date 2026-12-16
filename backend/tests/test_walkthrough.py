@@ -206,3 +206,16 @@ def test_cards_only_for_products_with_a_picture_and_collections_get_covers(clien
     out = photo_cards([{"type": "products", "items": [{"image": None}, {"image": "x.jpg"}]}, {"type": "products", "items": [{"image": ""}]}])
     assert out == [{"type": "products", "items": [{"image": "x.jpg"}]}]
     assert all("covers" in c for c in client.get(f"/v1/stores/{scanned}/collections", headers=user).json()["items"])
+
+
+def test_competitor_side_by_side_rows_and_plain_gaps():
+    from convertiq import monitor
+    mine = {"products": 100, "price_median": 50.0, "in_stock_share": 0.5, "thin_share": 0.6, "few_images_share": 0.4, "photo_share": 0.9, "words_median": 20}
+    theirs = {"products": 300, "price_median": 70.0, "in_stock_share": 0.9, "thin_share": 0.1, "few_images_share": 0.4, "photo_share": 0.9, "words_median": 90}
+    g = monitor.gaps(mine, theirs, "rival.com")
+    assert any("in stock" in x and "90%" in x and "50%" in x for x in g) and any("thin descriptions" in x for x in g)
+    assert not any("main photo" in x for x in g)                  # equal on photos: nothing to say
+    assert monitor.gaps(None, theirs, "x") == [] and monitor.gaps(mine, None, "x") == []
+    from types import SimpleNamespace as P
+    st = monitor.stats_of([P(price=10, in_stock=True, description_words=5, images=1, image="a"), P(price=30, in_stock=False, description_words=60, images=4, image=None)])
+    assert st["thin_share"] == 0.5 and st["few_images_share"] == 0.5 and st["photo_share"] == 0.5 and st["in_stock_share"] == 0.5

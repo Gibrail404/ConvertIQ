@@ -95,6 +95,11 @@ Next for this feature: mobile frame, scroll through several elements on one page
 * `GET /v1/stores/{id}/briefing/weekly?lang=en|hi` and a "This week" card with a play button on the Overview: score change since the previous read (about a week back if one exists), things fixed, alerts, open tasks and the top priority. Built from stored scans, no model call; spoken with the neural voice (cached by text) or the browser voice.
 * Not yet: sending it by email or WhatsApp (needs a mail provider), and a scheduled push. The Monitor schedule already re-scans weekly, so the card refreshes on its own.
 
+### Compare and per-platform tracking, done
+
+* Compare tab: your store next to up to 5 competitors (public catalog facts, owner consent): products, median price, in stock, thin descriptions, few images, main photo, description length, with plain gap sentences. Numbers come from stored reads only.
+* Setup: guides for Shopify (custom pixel, includes checkout), WooCommerce, BigCommerce, Wix/Squarespace and custom sites. "Check it is working" now also shows which events arrived (visits, add to cart, purchases). The Shopify pixel code is written to Shopify's documented customer-events API but has not been run on a live Shopify store yet.
+
 ## 6. Suggested order
 
 1. Client cache, summary endpoint, gzip, region move (days, biggest felt improvement).

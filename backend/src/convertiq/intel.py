@@ -513,7 +513,8 @@ def register(app, ctx: SimpleNamespace) -> None:
         d: dict[str, Any] = {"id": c.id, "url": c.url, "host": c.host, "consented_at": c.consented_at.isoformat(), "last_status": snaps[0].status if snaps else "pending", "last_read": snaps[0].created.isoformat() if snaps else None,
                              "stats": last.stats if last else None, "note": snaps[0].stats.get("note") if snaps and snaps[0].status != "done" else None, "history": [{"at": x.created.isoformat(), **{k: x.stats.get(k) for k in ("products", "price_median")}} for x in reversed(snaps) if x.status == "done"]}
         if last and mine:
-            d["comparison"] = [{"metric": m, "label": lab, "yours": mine.get(m), "theirs": last.stats.get(m)} for m, lab in (("products", "Products"), ("price_median", "Median price"), ("in_stock_share", "Share in stock"))]
+            d["comparison"] = [{"metric": m, "label": lab, "kind": kind, "better": better, "yours": mine.get(m), "theirs": last.stats.get(m)} for m, lab, kind, better in monitor_mod.COMPARE_ROWS]
+            d["gaps"] = monitor_mod.gaps(mine, last.stats, c.host)
             d["caveat"] = "Public catalog facts only. Different currencies, catalog sizes and how each store lists products make these numbers rough guides, not a ranking."
         return d
 
