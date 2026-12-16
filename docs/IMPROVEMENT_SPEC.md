@@ -49,6 +49,11 @@ P1:
 
 Targets: tab switch under 100 ms to first paint with cached data; first load of any store page under 1.2 s from India; p95 API under 250 ms.
 
+### Done so far
+
+* Shared client cache (stale-while-revalidate, shared in-flight requests) in `useApi`, hover prefetch on store tabs, gzip on the API.
+* Not done: `/summary` endpoint (the store layout stays mounted between tabs, so page-level hooks caused the repeat calls), Railway region (owner's setting), worker as its own service.
+
 ## 3. The walkthrough must show the real store page
 
 The tour used a drawing or, where a browser was installed, a screenshot. The owner wants the real page, with the cursor moving over it.

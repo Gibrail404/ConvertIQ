@@ -12,7 +12,7 @@ import { VoicePopup } from "@/components/voice-popup";
 import { DEFAULT_PREFS, loadPrefs, type VoicePrefs } from "@/lib/voice";
 
 const TAB_DATA: Record<string, (id: string) => string> = {   // the main call each tab makes, warmed on hover
-  "/opportunities": (id) => `/v1/stores/${id}/opportunities?view=open`, "/fixes": (id) => `/v1/stores/${id}/fixes`, "/health": (id) => `/v1/stores/${id}/overview`,
+  "/opportunities": (id) => `/v1/stores/${id}/opportunities?view=recommended`, "/fixes": (id) => `/v1/stores/${id}/fixes`, "/health": (id) => `/v1/stores/${id}/overview`,
   "/merch": (id) => `/v1/stores/${id}/merchandising`, "/monitor": (id) => `/v1/stores/${id}/schedule`, "/tests": (id) => `/v1/stores/${id}/experiments`, "/catalog": (id) => `/v1/stores/${id}/collections`,
 };
 const ScanCtx = createContext<{ scan: () => Promise<void>; scanning: boolean }>({ scan: async () => undefined, scanning: false });
