@@ -6,7 +6,7 @@ import { BrandMark, EmptyViz, ErrorBox, ICONS, Loading, PageHeader } from "@/com
 
 type Mine = Record<string, number | null> | null;
 type Data = { yours: Mine; items: CompetitorT[] };
-type Sug = { items: { url: string; host: string; name: string; why: string; platform: string }[]; searched: string | null; can_search: boolean; caveat: string; dropped: { asked: number } | null };
+type Sug = { items: { url: string; host: string; name: string; why: string; platform: string; checked: boolean }[]; searched: string | null; can_search: boolean; caveat: string; dropped: { asked: number; mode?: string; why_not?: string } | null };
 
 const fmt = (v: number | null | undefined, kind: string) => v == null ? "–" : kind === "pct" ? `${Math.round(v * 100)}%` : kind === "money" ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : v.toLocaleString();
 
@@ -57,11 +57,11 @@ export default function ComparePage({ params }: { params: Promise<{ id: string }
         </div>
         {findErr && <p role="alert" className="muted small">{findErr}</p>}
         {finding && <div className="ghosts" aria-hidden="true">{Array.from({ length: 3 }, (_, i) => <div key={i} className="ghost"><span /><i /><i /></div>)}</div>}
-        {!finding && sug.data?.searched && sug.data.items.length === 0 && <p className="muted small">Nothing new that passed the checks{sug.data.dropped ? ` (${sug.data.dropped.asked} names found, the rest were marketplaces, not stores, or already added)` : ""}. Add a store by its address below.</p>}
+        {!finding && sug.data?.searched && sug.data.items.length === 0 && <p className="muted small">Nothing usable came back{sug.data.dropped ? ` (${sug.data.dropped.asked} names found; the rest were marketplaces, not stores, or already added)` : ""}.{sug.data.dropped?.why_not ? ` Live search failed: ${sug.data.dropped.why_not}.` : ""} Add a store by its address below.</p>}
         <ul className="cmp-found-list">{(finding ? [] : sug.data?.items ?? []).map((x) => (
           <li key={x.host}>
             <BrandMark host={x.host} size={34} />
-            <div className="cmp-found-main"><a href={x.url} target="_blank" rel="noreferrer"><b>{x.name || x.host}</b></a> <span className="muted small">{x.host}{x.platform ? ` · ${x.platform}` : ""}</span><p className="muted small">{x.why}</p></div>
+            <div className="cmp-found-main"><a href={x.url} target="_blank" rel="noreferrer"><b>{x.name || x.host}</b></a> <span className="muted small">{x.host}{x.platform ? ` · ${x.platform}` : ""}{x.checked ? "" : " · unchecked"}</span><p className="muted small">{x.why}</p></div>
             <button type="button" className="btn primary" disabled={busy || comps.length >= 5} onClick={() => addFound(x.host, x.url)} title="I may compare this store's public prices and catalog">Compare</button>
           </li>))}</ul>
         {(sug.data?.items.length ?? 0) > 0 && <p className="muted small">Pressing Compare confirms this is a public store and you may compare its public prices and catalog. Public pages only, read politely.</p>}

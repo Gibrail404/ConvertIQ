@@ -58,36 +58,73 @@ def parse(reply: dict[str, Any]) -> list[dict[str, str]]:
     return out
 
 
+def sources(reply: dict[str, Any]) -> list[dict[str, str]]:
+    """The sites Google Search itself returned for the question. Their title is the site's domain, so they can stand in when the model's own list is empty."""
+    out = []
+    gm = ((reply.get("candidates") or [{}])[0].get("groundingMetadata") or {})
+    for ch in gm.get("groundingChunks") or []:
+        t = str((ch.get("web") or {}).get("title") or "").strip().lower()
+        if re.fullmatch(r"(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+", t):
+            out.append({"name": "", "url": "https://" + t, "why": "Appeared in the web search for stores like yours."})
+    return out
+
+
+def reason_of(e: Exception) -> str:
+    """What Google said, in a few words, when a call failed."""
+    resp = getattr(e, "response", None)
+    if resp is not None:
+        try:
+            msg = str((resp.json().get("error") or {}).get("message") or "")[:160]
+        except Exception:
+            msg = ""
+        return f"Google answered {resp.status_code}" + (f": {msg}" if msg else "")
+    return type(e).__name__
+
+
 def host_of(url: str) -> str:
     return urlparse(url).netloc.lower().removeprefix("www.")
 
 
 def verify(url: str) -> dict[str, Any] | None:
-    """Is this a public storefront that loads? Returns its home address, platform and name, or None."""
+    """Is this a public storefront? checked=True when its home page was read and looks like a store. A site that refuses our server (many stores block bots)
+    stays in the list as checked=False, so a good competitor is not lost only because it is shy. A page that loads and is clearly not a store is dropped."""
     try:
         home = check_url(normalise_store_url(url))
-        p = urlparse(home)
-        home = f"{p.scheme}://{p.netloc}"
+    except Exception:
+        return None
+    p = urlparse(home)
+    home = f"{p.scheme}://{p.netloc}"
+    try:
         pg = fetch(home)
-    except (FetchError, Exception):
+    except Exception:
+        return {"url": home, "platform": "", "title": "", "checked": False}
+    if pg.status in (404, 410):
         return None
     if pg.status != 200 or len(pg.text) < 500:
-        return None
+        return {"url": home, "platform": "", "title": "", "checked": False}
     low = pg.text.lower()
     det = plat.detect(pg.text, pg.headers)
     sells = det.platform in ("shopify", "woocommerce", "bigcommerce", "magento", "prestashop", "vtex", "salesforce", "shoplazza", "shopline", "opencart") or bool(re.search(r"/products?/|add[- _]to[- _]cart|add to bag|\"@type\":\s*\"product\"", low))
     if not sells:
         return None
     t = re.search(r"<title[^>]*>(.*?)</title>", pg.text, re.I | re.S)
-    return {"url": home, "platform": det.label if det.platform != "custom" else "", "title": re.sub(r"\s+", " ", html.unescape(t.group(1))).strip()[:90] if t else ""}
+    return {"url": home, "platform": det.label if det.platform != "custom" else "", "title": re.sub(r"\s+", " ", html.unescape(t.group(1))).strip()[:90] if t else "", "checked": True}
 
 
 def find(llm: LLM, host: str, name: str, facts: dict[str, Any], types: list[str], taken: set[str], check: Callable[[str], dict[str, Any] | None] | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """One search call, then checks in parallel. Returns (verified suggestions, counts of what was dropped and why)."""
-    reply = llm([{"role": "user", "parts": [{"text": brief(host, name, facts, types)}]}], [{"google_search": {}}], SYSTEM)
+    ask = [{"role": "user", "parts": [{"text": brief(host, name, facts, types)}]}]
+    mode, why_not = "search", ""
+    try:
+        reply = llm(ask, [{"google_search": {}}], SYSTEM)
+    except Exception as e:                                   # the key or model may not allow search: say so, then fall back to what the model knows
+        mode, why_not = "knowledge", reason_of(e)
+        reply = llm(ask, None, SYSTEM)
     cands = parse(reply)
+    if len(cands) < 3 and mode == "search":
+        cands += sources(reply)
     mine, seen, keep = host.lower().removeprefix("www."), set(), []
-    drop = {"asked": len(cands), "marketplace_or_self": 0, "already_added": 0, "not_a_store": 0}
+    drop = {"asked": len(cands), "marketplace_or_self": 0, "already_added": 0, "not_a_store": 0, "mode": mode, "why_not": why_not}
     for c in cands:
         try:
             h = host_of(normalise_store_url(c["url"]))
@@ -109,7 +146,7 @@ def find(llm: LLM, host: str, name: str, facts: dict[str, Any], types: list[str]
         if not v:
             drop["not_a_store"] += 1
             continue
-        out.append({"url": v["url"], "host": host_of(v["url"]), "name": c["name"] or v["title"], "why": c["why"], "platform": v["platform"]})
+        out.append({"url": v["url"], "host": host_of(v["url"]), "name": c["name"] or v["title"] or host_of(v["url"]), "why": c["why"], "platform": v["platform"], "checked": bool(v.get("checked"))})
         if len(out) >= MAX_SHOWN:
             break
     return out, drop

@@ -300,3 +300,27 @@ def test_competitor_search_needs_a_key(client, user, scanned):
     client.app.state.llm_override = None
     r = client.post(f"/v1/stores/{scanned}/competitors/discover", headers=user)
     assert r.status_code == 409 and "Gemini key" in r.json()["detail"]
+
+
+def test_competitor_search_falls_back_when_search_is_refused_and_keeps_stores_that_block_bots(client, user, scanned, monkeypatch):
+    from convertiq import discover
+    text = '```json\n{"competitors": [{"name": "Shy Store", "url": "https://shy.test", "why": "same shoes"}]}\n```'
+    calls = []
+
+    def model(contents, tools, system):
+        calls.append(tools)
+        if tools:
+            raise RuntimeError("search not allowed")
+        return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+    client.app.state.llm_override = model
+    monkeypatch.setattr(discover, "fetch", lambda u: type("P", (), {"status": 403, "text": "", "headers": {}})())
+    d = client.post(f"/v1/stores/{scanned}/competitors/discover", headers=user).json()
+    assert calls == [[{"google_search": {}}], None]
+    assert d["dropped"]["mode"] == "knowledge" and "RuntimeError" in d["dropped"]["why_not"]
+    assert d["items"][0]["host"] == "shy.test" and d["items"][0]["checked"] is False and "own knowledge" in d["caveat"]
+
+
+def test_search_sources_fill_in_when_the_model_lists_nothing():
+    from convertiq import discover
+    reply = {"candidates": [{"content": {"parts": [{"text": "I could not format that."}]}, "groundingMetadata": {"groundingChunks": [{"web": {"title": "www.bluorng.com", "uri": "https://x"}}, {"web": {"title": "A review blog post", "uri": "https://y"}}]}}]}
+    assert [c["url"] for c in discover.sources(reply)] == ["https://www.bluorng.com"]

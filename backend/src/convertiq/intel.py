@@ -548,7 +548,8 @@ def register(app, ctx: SimpleNamespace) -> None:
         sec = s.get(UserSecret, st.user_id)
         return {"items": [x for x in (row.items if row else []) if x["host"] not in taken], "searched": row.created.isoformat() if row else None, "dropped": row.dropped if row else None,
                 "can_search": bool(sec and sec.llm_key_enc) or app.state.llm_override is not None,
-                "caveat": "Found by an AI web search and then checked by ConvertIQ: each one loads and looks like a store. Whether it truly competes with you is your call."}
+                "caveat": ("These come from the AI model's own knowledge, because live web search was not available for your key. " if (row and (row.dropped or {}).get("mode") == "knowledge") else "Found by an AI web search. ")
+                          + "Stores marked unchecked would not open from our server. Whether any of them truly competes with you is your call."}
 
     @app.get("/v1/stores/{store_id}/competitors/suggestions")
     def competitor_suggestions(store_id: str, s=Depends(db), user: User = Depends(current_user)):
@@ -568,8 +569,10 @@ def register(app, ctx: SimpleNamespace) -> None:
         taken = set(s.scalars(select(Competitor.host).where(Competitor.store_id == st.id)))
         try:
             items, dropped = discover_mod.find(llm, st.host, st.name or "", facts, [t for t in types if t], taken)
-        except Exception:
-            raise HTTPException(502, "The search did not finish. Try again in a moment.") from None
+        except Exception as e:
+            ctx.record_calls(s, user.id, calls)
+            s.commit()
+            raise HTTPException(502, f"The search did not finish ({discover_mod.reason_of(e)}). Check your Gemini key and quota in Settings, then try again.") from None
         ctx.record_calls(s, user.id, calls)
         row = s.get(CompetitorSuggestion, st.id)
         if row:
