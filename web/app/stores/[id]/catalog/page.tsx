@@ -3,7 +3,7 @@ import { Fragment, use, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSession } from "@/components/providers";
 import { call, useApi, type CatalogProduct, type CollectionT, type CrawlRunT, type ProductPage, type StoreProfile } from "@/lib/api";
-import { AnatomyModal, ProductCard } from "@/components/anatomy";
+import { AnatomyModal, Photo, ProductCard } from "@/components/anatomy";
 import { Chip, EmptyViz, ErrorBox, ICONS, Kpi, Loading, PageHeader } from "@/components/ui";
 
 const PAGE = 25;
@@ -20,7 +20,8 @@ function CrawlStatus({ run }: { run: CrawlRunT }) {
   if (run.status === "blocked") return <ErrorBox message={run.error ?? run.stats.note ?? "The store could not be crawled."} />;
   if (run.status === "failed") return <ErrorBox message={run.error ?? "The crawl failed."} />;
   const s = run.stats;
-  return <p className="muted">{run.status === "partial" ? "Partial read. " : ""}{s.requests} polite requests, robots.txt {s.robots}{s.skipped_by_robots ? `, ${s.skipped_by_robots} paths skipped because robots.txt asks crawlers to stay out` : ""}.{s.budget_hit ? " Stopped at the time limit, so some of the catalog may be missing." : ""}{s.membership_partial ? " Which product is in which collection was read for the largest collections only." : ""}</p>;
+  const note = [run.status === "partial" ? "Partial read" : "Read complete", `${s.requests} requests`, `robots.txt ${s.robots}`, s.skipped_by_robots ? `${s.skipped_by_robots} paths skipped (robots.txt)` : "", s.budget_hit ? "stopped at the time limit" : ""].filter(Boolean).join(" · ");
+  return <p className="muted small cat-status"><span className={`dot ${run.status === "partial" ? "pulse" : "on"}`} />{note}</p>;
 }
 
 function Overview({ p }: { p: StoreProfile }) {
@@ -57,17 +58,19 @@ function Overview({ p }: { p: StoreProfile }) {
 function Products({ token, id }: { token: string; id: string }) {
   const [q, setQ] = useState(""), [issue, setIssue] = useState(""), [sort, setSort] = useState("title"), [offset, setOffset] = useState(0), [dq, setDq] = useState("");
   useEffect(() => { const t = setTimeout(() => { setDq(q); setOffset(0); }, 300); return () => clearTimeout(t); }, [q]);
-  const path = `/v1/stores/${id}/products?limit=${PAGE}&offset=${offset}&sort=${sort}&issue=${issue}&q=${encodeURIComponent(dq)}`;
-  const { data, error, loading, reload } = useApi<ProductPage>(token, path);
   const [view, setView] = useState<"cards" | "table">("cards"), [open, setOpen] = useState<CatalogProduct | null>(null);
+  const path = `/v1/stores/${id}/products?limit=${PAGE}&offset=${offset}&sort=${sort}&issue=${issue}&q=${encodeURIComponent(dq)}${view === "cards" ? "&photo=true" : ""}`;   // cards need a picture, the table lists everything
+  const { data, error, loading, reload } = useApi<ProductPage>(token, path);
   return (
     <section className="card">
-      <div className="row" style={{ marginTop: 0, flexWrap: "wrap", gap: 8 }}>
+      <div className="cat-toolbar">
         <input className="input" type="search" placeholder="Search products" aria-label="Search products" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="input" aria-label="Show" value={issue} onChange={(e) => { setIssue(e.target.value); setOffset(0); }}><option value="">All products</option>{Object.entries(ISSUE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <div className="cat-chips" role="group" aria-label="Show">{[["", "All"], ...Object.entries(ISSUE)].map(([k, v]) => <button key={k} type="button" className={issue === k ? "on" : ""} onClick={() => { setIssue(k); setOffset(0); }}>{v}</button>)}</div>
         <select className="input" aria-label="Sort" value={sort} onChange={(e) => { setSort(e.target.value); setOffset(0); }}><option value="title">Name</option><option value="price">Price, low to high</option><option value="-price">Price, high to low</option><option value="words">Shortest description</option></select>
+        <div className="views" role="group" aria-label="Layout"><button type="button" className={view === "cards" ? "on" : ""} onClick={() => { setView("cards"); setOffset(0); }}>Cards</button><button type="button" className={view === "table" ? "on" : ""} onClick={() => { setView("table"); setOffset(0); }}>Table</button></div>
       </div>
-      <div className="row" style={{ marginTop: 10 }}><div className="views" role="group" aria-label="Layout"><button type="button" className={view === "cards" ? "on" : ""} onClick={() => setView("cards")}>Cards</button><button type="button" className={view === "table" ? "on" : ""} onClick={() => setView("table")}>Table</button></div></div>
+      {view === "cards" && <p className="muted small cat-note">Cards show products that have a photo. The table lists every product.</p>}
+      {view === "cards" && data && data.items.length === 0 && <p className="muted" style={{ marginTop: 12 }}>No products with a photo match.</p>}
       {view === "cards" && data && data.items.length > 0 && <div className="prod-grid" style={{ marginTop: 14 }}>{data.items.map((p, i) => <ProductCard key={p.id} p={p} i={i} onOpen={setOpen} />)}</div>}
       {view === "cards" && data && data.total > PAGE && <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}><span className="muted">{offset + 1} to {Math.min(offset + PAGE, data.total)} of {data.total}</span><span className="row" style={{ marginTop: 0 }}><button type="button" className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</button><button type="button" className="btn" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</button></span></div>}
       {open && <AnatomyModal p={open} onClose={() => setOpen(null)} />}
@@ -88,20 +91,33 @@ function Products({ token, id }: { token: string; id: string }) {
 }
 
 function Collections({ token, id }: { token: string; id: string }) {
-  const { data, error, loading, reload } = useApi<{ items: CollectionT[]; membership_partial: boolean }>(token, `/v1/stores/${id}/collections`);
+  const { data, error, loading, reload } = useApi<{ items: (CollectionT & { covers?: string[] })[]; membership_partial: boolean }>(token, `/v1/stores/${id}/collections`);
   const [open, setOpen] = useState<string | null>(null);
-  const members = useApi<{ items: { title: string; url: string; price: number | null; currency: string | null; in_stock: boolean | null }[] }>(token, open ? `/v1/stores/${id}/collections/${encodeURIComponent(open)}/products?limit=50` : null);
+  const [q, setQ] = useState("");
+  const members = useApi<{ items: { title: string; url: string; price: number | null; currency: string | null; in_stock: boolean | null; image: string | null }[] }>(token, open ? `/v1/stores/${id}/collections/${encodeURIComponent(open)}/products?limit=60` : null);
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (loading && !data) return <Loading what="Loading collections" />;
   if (!data || data.items.length === 0) return <p className="muted">No collections were found.</p>;
+  const shown = data.items.filter((c) => (c.title || c.handle).toLowerCase().includes(q.trim().toLowerCase()));
+  const cur = data.items.find((c) => c.handle === open);
+  const withPhoto = (members.data?.items ?? []).filter((m) => m.image);
   return (
     <section className="card">
-      {data.membership_partial && <p className="muted">Collections found but members were read for the largest ones only, so counts below can be lower than the store's own.</p>}
-      <div className="table-wrap"><table className="table"><thead><tr><th>Collection</th><th className="num">Store says</th><th className="num">We read</th><th /></tr></thead>
-        <tbody>{data.items.map((c) => (
-          <Fragment key={c.handle}><tr><td>{c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title || c.handle}</a> : c.title || c.handle}</td><td className="num">{c.declared_count ?? "–"}</td><td className="num">{c.read_count || "–"}</td>
-            <td>{c.read_count > 0 && <button type="button" className="btn" onClick={() => setOpen(open === c.handle ? null : c.handle)}>{open === c.handle ? "Hide" : "Show products"}</button>}</td></tr>
-          {open === c.handle && <tr><td colSpan={4}>{members.loading ? <Loading what="Loading" lines={1} /> : <ul className="plain">{(members.data?.items ?? []).map((m) => <li key={m.url}><a href={m.url} target="_blank" rel="noreferrer">{m.title}</a> <span className="muted">{money(m.price, m.currency)}</span></li>)}</ul>}</td></tr>}</Fragment>))}</tbody></table></div>
+      <div className="cat-toolbar"><input className="input" type="search" placeholder="Search collections" aria-label="Search collections" value={q} onChange={(e) => setQ(e.target.value)} /><span className="muted small">{shown.length} of {data.items.length} collections</span></div>
+      {data.membership_partial && <p className="muted small cat-note">Members were read for the largest collections only, so counts can be lower than the store's own.</p>}
+      <div className="coll-grid">{shown.map((c) => (
+        <button key={c.handle} type="button" className={`coll-card${open === c.handle ? " on" : ""}`} disabled={c.read_count === 0} onClick={() => setOpen(open === c.handle ? null : c.handle)} aria-expanded={open === c.handle}>
+          <div className={`coll-cover n${Math.min(c.covers?.length ?? 0, 4)}`}>{(c.covers ?? []).length > 0 ? c.covers!.map((src, i) => <Photo key={i} src={src} alt="" />) : <span className="coll-empty">No photos</span>}</div>
+          <b className="coll-title">{c.title || c.handle}</b>
+          <span className="coll-meta">{c.read_count > 0 ? `${c.read_count} products read` : "Members not read"}{c.declared_count != null ? ` · store says ${c.declared_count}` : ""}</span>
+        </button>))}</div>
+      {cur && (
+        <div className="coll-open" role="region" aria-label={`Products in ${cur.title || cur.handle}`}>
+          <header><h3>{cur.title || cur.handle}</h3><span className="row" style={{ marginTop: 0 }}>{cur.url && <a className="btn" href={cur.url} target="_blank" rel="noreferrer">Open collection page</a>}<button type="button" className="btn" onClick={() => setOpen(null)}>Close</button></span></header>
+          {members.loading ? <Loading what="Loading" lines={1} /> : withPhoto.length === 0 ? <p className="muted">No products with a photo in this collection.</p> : (
+            <div className="mini-grid">{withPhoto.map((m) => (
+              <a key={m.url} className="mini-card" href={m.url} target="_blank" rel="noreferrer"><div className="mini-img"><Photo src={m.image} alt="" />{m.in_stock === false && <span className="sold">Sold out</span>}</div><span className="mini-title">{m.title}</span><span className="muted small">{money(m.price, m.currency)}</span></a>))}</div>)}
+        </div>)}
     </section>
   );
 }

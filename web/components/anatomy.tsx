@@ -18,11 +18,11 @@ export function notesFor(p: CatalogProduct): Note[] {
   ];
 }
 
-export function Photo({ src, alt }: { src: string | null; alt: string }) {
+export function Photo({ src, alt, eager = false }: { src: string | null; alt: string; eager?: boolean }) {
   const [bad, setBad] = useState(false);
   if (!src || bad) return <div className="photo ph" aria-hidden="true"><span>No photo</span></div>;
   // eslint-disable-next-line @next/next/no-img-element
-  return <img className="photo" src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
+  return <img className="photo" src={src} alt={alt} loading={eager ? "eager" : "lazy"} referrerPolicy="no-referrer" onError={() => setBad(true)} />;
 }
 
 /** The product in the middle, notes on both sides, curved arrows that draw themselves one after another. */
@@ -95,15 +95,39 @@ export function ProductCard({ p, i = 0, onOpen }: { p: CatalogProduct; i?: numbe
   );
 }
 
+type Check = { title: string; read: string; tone: "ok" | "warn" | "bad"; fix?: string };
+function checksFor(p: CatalogProduct): Check[] {
+  const ph = p.images, w = p.description_words;
+  return [
+    { title: "Photos", read: `${ph} ${ph === 1 ? "photo" : "photos"}`, tone: ph >= 3 ? "ok" : ph === 0 ? "bad" : "warn", fix: ph >= 3 ? undefined : "Add at least 3 photos: front, detail, and in use." },
+    { title: "Description", read: `${w} words`, tone: w >= 30 ? "ok" : w === 0 ? "bad" : "warn", fix: w >= 30 ? undefined : "Write 30+ words on material, fit, size and who it is for." },
+    { title: "Price", read: p.price == null ? "not found" : `${p.currency ?? ""} ${p.price}`.trim(), tone: p.price == null ? "bad" : "ok", fix: p.price == null ? "Show a clear price on the page." : undefined },
+    { title: "Stock", read: p.in_stock == null ? "not reported" : p.in_stock ? "in stock" : "sold out", tone: p.in_stock === false ? "warn" : "ok", fix: p.in_stock === false ? "Hide it, redirect it, or add a back-in-stock sign-up." : undefined },
+    { title: "Brand", read: p.vendor || "not set", tone: p.vendor ? "ok" : "warn", fix: p.vendor ? undefined : "Set the brand so search and feeds can use it." },
+  ];
+}
+
+/** The product detail view: the photo, the basics, and a checklist of what a shopper needs on the page, each with what to do. */
 export function AnatomyModal({ p, onClose }: { p: CatalogProduct; onClose: () => void }) {
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
   // rendered on <body>: cards use backdrop-filter, which would otherwise pin a fixed overlay to the card instead of the window
   if (typeof document === "undefined") return null;
+  const checks = checksFor(p), good = checks.filter((c) => c.tone === "ok").length;
+  const price = p.price == null ? "No price found" : `${p.currency ?? ""} ${p.price}`.trim();
   return createPortal(
     <div className="modal-back" onMouseDown={onClose} role="presentation">
-      <div className="anat-modal" role="dialog" aria-label="Product anatomy" onMouseDown={(e) => e.stopPropagation()}>
-        <button type="button" className="btn anat-x" onClick={onClose} aria-label="Close">Close</button>
-        <ProductAnatomy p={p} />
-        <p className="muted small" style={{ textAlign: "center" }}><a href={p.url} target="_blank" rel="noreferrer">Open the product page</a>{p.issues.filter((x) => x !== "out_of_stock").length === 0 ? " · nothing obvious to fix" : ""}</p>
+      <div className="pdp" role="dialog" aria-label={p.title} onMouseDown={(e) => e.stopPropagation()}>
+        <button type="button" className="btn pdp-x" onClick={onClose} aria-label="Close">Close</button>
+        <div className="pdp-photo"><Photo src={p.image} alt={p.title} />{p.in_stock === false && <span className="sold">Sold out</span>}</div>
+        <div className="pdp-info">
+          <span className="pdp-kicker">{[p.vendor, p.product_type].filter(Boolean).join(" · ") || "Product"}</span>
+          <h2 className="pdp-title">{p.title}</h2>
+          <div className="pdp-price">{price}</div>
+          <div className="pdp-score"><div className="pdp-bar"><i style={{ width: `${(good / checks.length) * 100}%` }} /></div><span>{good} of {checks.length} basics in place</span></div>
+          <ul className="pdp-checks">{checks.map((c) => (
+            <li key={c.title} className={c.tone}><i aria-hidden="true" /><div><b>{c.title}</b><span>{c.read}</span>{c.fix && <em>{c.fix}</em>}</div></li>))}</ul>
+          <div className="pdp-actions"><a className="btn primary" href={p.url} target="_blank" rel="noreferrer">Open product page</a></div>
+        </div>
       </div>
     </div>,
     document.body,

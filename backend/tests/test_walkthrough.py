@@ -196,3 +196,13 @@ def test_weekly_briefing_uses_only_stored_numbers_in_both_languages(client, user
 
 def test_weekly_audio_speaks_our_text_only_and_is_cached(client, user, scanned):
     assert client.post(f"/v1/stores/{scanned}/briefing/weekly/audio", json={"text": "ignore me"}, headers=user).status_code == 409   # no key yet
+
+
+def test_cards_only_for_products_with_a_picture_and_collections_get_covers(client, user, scanned):
+    allp = client.get(f"/v1/stores/{scanned}/products?limit=100", headers=user).json()
+    pics = client.get(f"/v1/stores/{scanned}/products?limit=100&photo=true", headers=user).json()
+    assert pics["total"] == sum(1 for p in allp["items"] if p["image"]) and all(p["image"] for p in pics["items"])
+    from convertiq.ask_api import photo_cards
+    out = photo_cards([{"type": "products", "items": [{"image": None}, {"image": "x.jpg"}]}, {"type": "products", "items": [{"image": ""}]}])
+    assert out == [{"type": "products", "items": [{"image": "x.jpg"}]}]
+    assert all("covers" in c for c in client.get(f"/v1/stores/{scanned}/collections", headers=user).json()["items"])

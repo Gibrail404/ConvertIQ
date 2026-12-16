@@ -15,7 +15,7 @@ const STAGES: [string, string, string, string][] = [
 
 /** Shown while a scan runs: stage by stage progress, live counts, and products dropping in as they are read. */
 export function ScanStage({ token, id, host, run, auditing }: { token: string; id: string; host: string; run: CrawlRunT | null; auditing: boolean }) {
-  const live = useApi<ProductPage>(token, `/v1/stores/${id}/products?limit=12&live=1`, { pollMs: 2200, poll: () => true });
+  const live = useApi<ProductPage>(token, `/v1/stores/${id}/products?limit=12&live=1&photo=true`, { pollMs: 2200, poll: () => true });
   const [open, setOpen] = useState<CatalogProduct | null>(null);
   const idx = run && (run.status === "running" || run.status === "queued") ? Math.max(0, STAGES.findIndex((s) => s[0] === run.stage)) : -1;
   const st = run?.stats ?? {};

@@ -469,7 +469,7 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         return out
 
     @app.get("/v1/stores/{store_id}/products")
-    def store_products(store_id: str, q: str = "", issue: str = "", sort: str = "title", limit: int = 50, offset: int = 0, live: bool = False, s=Depends(db), user: User = Depends(current_user)):
+    def store_products(store_id: str, q: str = "", issue: str = "", sort: str = "title", limit: int = 50, offset: int = 0, live: bool = False, photo: bool = False, s=Depends(db), user: User = Depends(current_user)):
         st = own_store(store_id, user, s)
         run = readable_run(s, st.id)
         if live:                                    # during a scan: show what the running read has stored so far, if that is newer
@@ -481,6 +481,9 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         cond = [StoreProduct.run_id == run.id]
         if q.strip():
             cond.append(StoreProduct.title.ilike(f"%{q.strip()[:80]}%"))
+        if photo:                                   # cards are for products with a picture; the table lists everything
+            cond.append(StoreProduct.image.is_not(None))
+            cond.append(StoreProduct.image != "")
         if issue == "no_price":
             cond.append(StoreProduct.price.is_(None))
         elif issue == "thin_description":
@@ -503,8 +506,17 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         if not run:
             return {"run_id": None, "items": [], "membership_partial": False}
         rows = s.scalars(select(StoreCollection).where(StoreCollection.run_id == run.id).order_by(StoreCollection.declared_count.desc().nullslast(), StoreCollection.title)).all()
+        covers: dict[str, list[str]] = {}               # up to four product pictures per collection, for its cover
+        for handle, image in s.execute(select(StoreEdge.src, StoreProduct.image).join(StoreProduct, (StoreProduct.url == StoreEdge.dst) & (StoreProduct.run_id == run.id))
+                                       .where(StoreEdge.run_id == run.id, StoreProduct.image.is_not(None), StoreProduct.image != "").limit(40000)):
+            if len(covers.setdefault(handle, [])) < 60:
+                covers[handle].append(image)
+        for handle, imgs in covers.items():             # spread the pick so different collections do not all show the same four products
+            step = max(1, len(imgs) // 4)
+            start = sum(map(ord, handle)) % step
+            covers[handle] = [imgs[(start + k * step) % len(imgs)] for k in range(min(4, len(imgs)))]
         return {"run_id": run.id, "membership_partial": bool((run.stats or {}).get("membership_partial")),
-                "items": [{"handle": c.handle, "title": c.title, "url": c.url, "declared_count": c.declared_count, "read_count": c.read_count, "source": c.source} for c in rows]}
+                "items": [{"handle": c.handle, "title": c.title, "url": c.url, "declared_count": c.declared_count, "read_count": c.read_count, "source": c.source, "covers": covers.get(c.handle, [])} for c in rows]}
 
     @app.get("/v1/stores/{store_id}/collections/{handle}/products")
     def collection_products(store_id: str, handle: str, limit: int = 100, s=Depends(db), user: User = Depends(current_user)):

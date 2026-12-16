@@ -18,7 +18,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
   const store = useApi<Store>(session.token, `/v1/stores/${id}`);
   const audit = useApi<AuditFull>(session.token, `/v1/stores/${id}/audit`, { pollMs: 2500, poll: (a) => a.status === "running" });
   const opps = useApi<OpportunityList>(session.token, `/v1/stores/${id}/opportunities?view=recommended`);
-  const prods = useApi<ProductPage>(session.token, `/v1/stores/${id}/products?limit=14&sort=title`);
+  const prods = useApi<ProductPage>(session.token, `/v1/stores/${id}/products?limit=14&sort=title&photo=true`);
   const [all, setAll] = useState(false), [open, setOpen] = useState<CatalogProduct | null>(null);
   const st = store.data, a = audit.data, r = a?.result;
   if (store.loading && !st) return <Loading what="Loading the store" />;

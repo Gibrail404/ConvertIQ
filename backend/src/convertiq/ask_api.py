@@ -19,6 +19,19 @@ ROUTER_PER_HOUR = 120
 MODEL_PER_HOUR = 30
 
 
+def photo_cards(cards: list[dict]) -> list[dict]:
+    """Product cards show only products that have a picture; a card with none left is dropped."""
+    out = []
+    for c in cards or []:
+        if c.get("type") == "products":
+            items = [p for p in c.get("items", []) if p.get("image")]
+            if items:
+                out.append({**c, "items": items})
+        else:
+            out.append(c)
+    return out
+
+
 def register(app, ctx: SimpleNamespace) -> None:
     db, current_user, own_store, readable_run = ctx.db, ctx.current_user, ctx.own_store, ctx.readable_run
     cfg = get_settings()
@@ -94,7 +107,7 @@ def register(app, ctx: SimpleNamespace) -> None:
         aid = new_id("aq")
         s.add(AskAnswer(id=aid, store_id=st.id, user_id=user.id, question=q, answer=res["answer"], say=res.get("say") or res["answer"], source=source))
         s.commit()
-        return {"id": aid, "answer": res["answer"], "say": res.get("say") or res["answer"], "cards": res.get("cards", []), "actions": res.get("actions", []), "source": source, "intent": res.get("intent"), "lang": spoken,
+        return {"id": aid, "answer": res["answer"], "say": res.get("say") or res["answer"], "cards": photo_cards(res.get("cards", [])), "actions": res.get("actions", []), "source": source, "intent": res.get("intent"), "lang": spoken,
                 "tools": res.get("tools", []), "ai": res.get("ai") or {"calls": 0, "prompt_tokens": 0, "output_tokens": 0}, "ms": round((time.perf_counter() - t0) * 1000)}
 
     @app.post("/v1/stores/{store_id}/ask/transcribe")
