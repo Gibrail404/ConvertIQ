@@ -38,6 +38,7 @@ export default function SetupPage({ params }: { params: Promise<{ id: string }> 
         <p className="disclaimer">The snippet stores one anonymous visitor id in the browser and collects page, add-to-cart and purchase events. It reads no names, emails or card details.</p>
       </section>
         <Connector storeId={id} platform={st.platform} />
+        <SearchConsole storeId={id} />
       </div>
     </>
   );
@@ -76,6 +77,36 @@ function Connector({ storeId, platform }: { storeId: string; platform: string })
           {err && <p role="alert" className="error-text">{err}</p>}
           <div><button className="btn primary" type="submit" disabled={busy}>{busy ? "Checking the key" : "Connect"}</button></div>
         </form>)}
+    </section>
+  );
+}
+
+type SearchInfo = { connected: boolean; available?: boolean; site?: string; error?: string; summary?: { days: number; clicks: number; impressions: number; ctr: number; position: number; queries: { query: string; clicks: number; impressions: number; position: number }[]; pages: { page: string; clicks: number }[] } };
+
+function SearchConsole({ storeId }: { storeId: string }) {
+  const { session } = useSession();
+  const info = useApi<SearchInfo>(session.token, `/v1/stores/${storeId}/search`);
+  const [err, setErr] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const flag = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("google") : null;
+  async function connect() { setBusy(true); setErr(null); try { const r = await call<{ url: string }>(session.token, `/v1/stores/${storeId}/search/connect`, { method: "POST" }); window.location.href = r.url; } catch (e) { setErr((e as Error).message); setBusy(false); } }
+  async function disconnect() { await call(session.token, `/v1/stores/${storeId}/search`, { method: "DELETE" }); info.reload(); }
+  const d = info.data, m = d?.summary;
+  return (
+    <section className="panel">
+      <header className="panel-head"><div><h2>Google Search Console</h2><p className="panel-hint">Real search clicks and queries, read only. No change to your theme.</p></div></header>
+      {flag === "failed" && <p className="error-text" role="alert">Google sign-in did not finish. Try again.</p>}
+      {flag === "denied" && <p className="error-text" role="alert">Access was not granted.</p>}
+      {info.loading && !d ? <Loading lines={1} /> : d?.connected ? (
+        <>
+          {d.error ? <p className="error-text">{d.error}</p> : m && (<>
+            <div className="stats"><div className="stat"><div className="stat-value">{m.clicks.toLocaleString()}</div><div className="stat-label">Search clicks, last {m.days} days</div></div><div className="stat"><div className="stat-value">{m.impressions.toLocaleString()}</div><div className="stat-label">Impressions</div></div><div className="stat"><div className="stat-value">{m.position}</div><div className="stat-label">Average position</div></div></div>
+            {m.queries.length > 0 && <ol className="howto-list">{m.queries.slice(0, 5).map((q) => <li key={q.query}>{q.query}: {q.clicks} clicks, position {q.position}</li>)}</ol>}
+          </>)}
+          <div className="row"><Chip kind="good">Connected{d.site ? `: ${d.site}` : ""}</Chip><button className="btn" type="button" onClick={disconnect}>Disconnect</button></div>
+        </>
+      ) : d?.available === false ? <p className="panel-hint">Not switched on for this server yet. The owner adds a Google sign-in key to enable it.</p> : (
+        <div><button className="btn primary" type="button" onClick={connect} disabled={busy}>{busy ? "Opening Google" : "Connect Google"}</button>{err && <p role="alert" className="error-text">{err}</p>}</div>
+      )}
     </section>
   );
 }

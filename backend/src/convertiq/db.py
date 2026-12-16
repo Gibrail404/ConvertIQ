@@ -145,6 +145,15 @@ class UserSecret(Base):
     updated: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
 
 
+class GoogleLink(Base):
+    """A store's read-only Search Console link. The refresh token is encrypted; only the owner can use it."""
+    __tablename__ = "google_links"
+    store_id: Mapped[str] = mapped_column(String(32), ForeignKey("stores.id", ondelete="CASCADE"), primary_key=True)
+    refresh_enc: Mapped[str] = mapped_column(Text)
+    site: Mapped[str] = mapped_column(String(300), default="")
+    created: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
+
+
 class AgentRun(Base):
     """One finished AI agent run, used to meter the shared key's monthly allowance."""
     __tablename__ = "agent_runs"

@@ -31,6 +31,9 @@ class Settings:
     redis_url: str = field(default_factory=lambda: os.getenv("CONVERTIQ_REDIS_URL", os.getenv("REDIS_URL", "")))      # optional: shared rate limits and live traces across API replicas
     capture_enabled: bool = field(default_factory=lambda: os.getenv("CONVERTIQ_CAPTURE", "") == "1")    # only on the service that has a browser installed
     tts_model: str = field(default_factory=lambda: os.getenv("CONVERTIQ_TTS_MODEL", "gemini-2.5-flash-preview-tts"))
+    google_client_id: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", ""))          # optional: Search Console connection
+    google_client_secret: str = field(default_factory=lambda: os.getenv("GOOGLE_CLIENT_SECRET", ""))
+    web_url: str = field(default_factory=lambda: os.getenv("CONVERTIQ_WEB_URL", "http://localhost:3000").rstrip("/"))
     session_days: int = 14
 
 

@@ -57,7 +57,8 @@ Targets: tab switch under 100 ms to first paint with cached data; first load of 
 ### Tracking setup, done
 
 * `POST /v1/stores/{id}/snippet/check` opens the store's home page and looks for its own key; Setup has a "Check it is working" button; the Overview shows a one-line prompt until a visit or a connector exists.
-* Still open: Search Console and GA4 read connections, platform analytics without the snippet, a Shopify theme app embed.
+* Search Console (read only): sign-in with Google, encrypted refresh token, 28-day clicks, impressions, position and top queries on the Setup page. It needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (a Google Cloud OAuth client with redirect `<API>/v1/google/callback`, scope `webmasters.readonly`) and `CONVERTIQ_WEB_URL`. Tested with Google faked, never against real Google.
+* Still open: GA4 read connection, platform analytics without the snippet, a Shopify theme app embed.
 
 ## 3. The walkthrough must show the real store page
 

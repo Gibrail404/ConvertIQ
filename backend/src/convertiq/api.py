@@ -10,16 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import ask_api, walkthrough_api, agent as agent_mod, crawl as crawl_mod, intel as intel_mod, monitor as monitor_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, referee, stats
+from . import ask_api, walkthrough_api, agent as agent_mod, crawl as crawl_mod, intel as intel_mod, monitor as monitor_mod, shared as shared_mod, preview as preview_mod, queue as queue_mod, auth, connectors, gsc, referee, stats
 from .assign import bucket, variant_name
 from .audit import run_audit
 from .config import get_settings
-from .db import Audit, CrawlRun, Finding, PageSignal, ScoreSnapshot, Event, StoreCollection, StoreEdge, StorePage, StoreProduct, Experiment, GeminiUsage, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
+from .db import Audit, CrawlRun, Finding, PageSignal, ScoreSnapshot, Event, StoreCollection, StoreEdge, StorePage, StoreProduct, Experiment, GeminiUsage, GoogleLink, Recommendation, Session as DbSession, Store, User, UserSecret, make_engine, make_sessionmaker, new_id, now
 from .safefetch import FetchError
 
 PUBLIC_PREFIXES = ("/v1/collect", "/v1/assign", "/v1/snippet.js")
@@ -603,6 +603,76 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
         st = own_store(store_id, user, s)
         st.connector = None
         s.commit()
+        return {"ok": True}
+
+    # ---------- Search Console (read only) ----------
+    gsc_cache: dict[str, tuple[float, dict]] = {}
+
+    @app.post("/v1/stores/{store_id}/search/connect")
+    def search_connect(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        own_store(store_id, user, s)
+        if not gsc.available():
+            raise HTTPException(503, "Google sign-in is not set up on this server yet. The owner adds GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.")
+        return {"url": gsc.auth_url(gsc.make_state(store_id, user.id))}
+
+    @app.get("/v1/google/callback")
+    def google_callback(code: str = "", state: str = "", error: str = "", s=Depends(db)):
+        web = get_settings().web_url
+        who = gsc.read_state(state)
+        if error or not code or not who:
+            return RedirectResponse(f"{web}/stores/{who[0] if who else ''}/setup?google=denied" if who else f"{web}/stores", 303)
+        store_id, user_id = who
+        st = s.get(Store, store_id)
+        if not st or st.user_id != user_id:
+            return RedirectResponse(f"{web}/stores", 303)
+        try:
+            tok = gsc.exchange(code)
+            access = tok["access_token"]
+            site = gsc.pick_site(access, st.host) or ""
+            refresh = tok.get("refresh_token")
+            if not refresh:
+                raise gsc.GscError("no refresh token")
+        except (gsc.GscError, KeyError):
+            return RedirectResponse(f"{web}/stores/{store_id}/setup?google=failed", 303)
+        link = s.get(GoogleLink, store_id)
+        if link:
+            link.refresh_enc, link.site = auth.encrypt(refresh), site
+        else:
+            s.add(GoogleLink(store_id=store_id, refresh_enc=auth.encrypt(refresh), site=site))
+        s.commit()
+        gsc_cache.pop(store_id, None)
+        return RedirectResponse(f"{web}/stores/{store_id}/setup?google={'ok' if site else 'nosite'}", 303)
+
+    @app.get("/v1/stores/{store_id}/search")
+    def search_summary(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        link = s.get(GoogleLink, store_id)
+        if not link:
+            return {"connected": False, "available": gsc.available()}
+        if not link.site:
+            return {"connected": True, "error": f"Your Google account has no Search Console property for {st.host}. Add and verify it in Search Console, then connect again."}
+        hit = gsc_cache.get(store_id)
+        if hit and time.time() - hit[0] < 600:
+            return {"connected": True, "site": link.site, "summary": hit[1]}
+        if not limiter.allow("gsc:" + user.id, 30, 3600):
+            raise HTTPException(429, "Too many requests. Wait a moment and try again.")
+        try:
+            refresh = auth.decrypt(link.refresh_enc)
+            if not refresh:
+                raise gsc.GscError("Reconnect Google: the saved link could not be read.")
+            data = gsc.summary(gsc.access_token(refresh), link.site)
+        except gsc.GscError as e:
+            return {"connected": True, "site": link.site, "error": str(e)}
+        gsc_cache[store_id] = (time.time(), data)
+        return {"connected": True, "site": link.site, "summary": data}
+
+    @app.delete("/v1/stores/{store_id}/search")
+    def search_disconnect(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        own_store(store_id, user, s)
+        link = s.get(GoogleLink, store_id)
+        if link:
+            s.delete(link); s.commit()
+        gsc_cache.pop(store_id, None)
         return {"ok": True}
 
     # ---------- snippet, collection and assignment (public) ----------
