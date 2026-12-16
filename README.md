@@ -4,7 +4,7 @@
 
 **Live:** [web app](https://convert-iq-six.vercel.app) · [API](https://convertiq-production.up.railway.app/health)
 
-![A tour of the app on a live Shopify store (207 products read from its public catalog): the dashboard, the store overview, product cards with a hover detail card, one product opened with its checklist, the visual collections, competitor suggestions and the ranked priorities](docs/figures/demo.gif)
+![A tour of the app on a live Shopify store (207 products read from its public catalog): the dashboard, the store overview, product cards with a hover detail card and one product opened, then Compare: ConvertIQ searches the web for stores like this one by itself, verifies each address, adds one with a click and shows the side-by-side numbers, then the ranked priorities](docs/figures/demo.gif)
 
 ## Why it exists
 Most store tools need admin access or a tracking script before they say anything. Most of the time the owner, a prospect, or a competitor-watcher has neither. ConvertIQ starts from the one thing everybody has, the public storefront, and is strict about the line between what it **saw**, what it **estimates**, and what it **measured**.
