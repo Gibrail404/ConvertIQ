@@ -54,6 +54,11 @@ Targets: tab switch under 100 ms to first paint with cached data; first load of 
 * Shared client cache (stale-while-revalidate, shared in-flight requests) in `useApi`, hover prefetch on store tabs, gzip on the API.
 * Not done: `/summary` endpoint (the store layout stays mounted between tabs, so page-level hooks caused the repeat calls), Railway region (owner's setting), worker as its own service.
 
+### Tracking setup, done
+
+* `POST /v1/stores/{id}/snippet/check` opens the store's home page and looks for its own key; Setup has a "Check it is working" button; the Overview shows a one-line prompt until a visit or a connector exists.
+* Still open: Search Console and GA4 read connections, platform analytics without the snippet, a Shopify theme app embed.
+
 ## 3. The walkthrough must show the real store page
 
 The tour used a drawing or, where a browser was installed, a screenshot. The owner wants the real page, with the cursor moving over it.

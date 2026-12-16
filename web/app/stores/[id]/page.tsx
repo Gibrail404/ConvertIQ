@@ -30,6 +30,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
   const base = `/stores/${id}`;
   return (
     <>
+      {st && !st.snippet_seen && !st.connector && r && <p className="callout" role="status"><strong>No visits tracked yet.</strong> The scan shows what is wrong, but not what it costs or whether a fix worked. <Link href={`${base}/setup`}>Turn on tracking in two minutes</Link>.</p>}
       {a?.status === "failed" && <AuditError message={a.error ?? "The scan failed."} host={st.host} onRetry={scan.scan} />}
       {!r ? (
         <EmptyViz icon={ICONS.store} title="Not scanned yet" text="One click and we read the store, score it, and rank what to fix." cta="Scan store" onClick={scan.scan} />

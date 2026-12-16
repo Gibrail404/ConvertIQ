@@ -371,6 +371,22 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
     def get_store(store_id: str, s=Depends(db), user: User = Depends(current_user)):
         return store_out(own_store(store_id, user, s), s)
 
+    @app.post("/v1/stores/{store_id}/snippet/check")
+    def snippet_check(store_id: str, s=Depends(db), user: User = Depends(current_user)):
+        """Looks at the store's own home page for the tracking line, so setup can be confirmed before any visitor arrives."""
+        st = own_store(store_id, user, s)
+        if not limiter.allow("snipcheck:" + user.id, 20, 600):
+            raise HTTPException(429, "Too many checks. Wait a few minutes.")
+        from . import safefetch
+        try:
+            page = safefetch.fetch(st.url)
+        except FetchError as e:
+            return {"installed": False, "seen_visit": bool(st.snippet_seen), "reason": "We could not open your store: " + str(e)}
+        found = st.public_key in page.text
+        reason = None if found else ("The tracking line is not on your home page yet. Paste it before the closing head tag of your theme and save, then check again."
+                                     if page.status < 400 else f"Your store answered with status {page.status}.")
+        return {"installed": found, "seen_visit": bool(st.snippet_seen), "reason": reason}
+
     @app.delete("/v1/stores/{store_id}")
     def delete_store(store_id: str, s=Depends(db), user: User = Depends(current_user)):
         st = own_store(store_id, user, s)

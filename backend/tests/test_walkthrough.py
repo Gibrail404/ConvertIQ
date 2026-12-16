@@ -173,3 +173,14 @@ def test_live_page_is_sanitised_same_store_only_and_cached(client, user, scanned
     r = client.get(f"/v1/stores/{scanned}/walkthrough/page", params={"url": store["url"]}, headers=user)
     assert r.status_code == 200 and r.json()["html"].count("<script") == 0
     assert client.get(f"/v1/stores/{scanned}/walkthrough/page", params={"url": "https://evil.example/"}, headers=user).status_code == 422
+
+
+def test_snippet_check_looks_for_the_stores_own_key_on_its_home_page(client, user, scanned, monkeypatch):
+    from convertiq import safefetch
+    key = client.get(f"/v1/stores/{scanned}", headers=user).json()["public_key"]
+    real = safefetch.fetch
+    r = client.post(f"/v1/stores/{scanned}/snippet/check", headers=user).json()
+    assert r["installed"] is False and r["reason"]
+    monkeypatch.setattr(safefetch, "fetch", lambda url, **k: safefetch.Page(url=url, status=200, text=f'<head><script data-key="{key}"></script></head>', headers={}, ms=1))
+    assert client.post(f"/v1/stores/{scanned}/snippet/check", headers=user).json()["installed"] is True
+    monkeypatch.setattr(safefetch, "fetch", real)

@@ -18,6 +18,8 @@ export default function SetupPage({ params }: { params: Promise<{ id: string }> 
   const [tab, setTab] = useState<"shopify" | "woocommerce" | "other">("shopify");
   const [copied, setCopied] = useState(false);
   const st = store.data;
+  const [chk, setChk] = useState<{ installed: boolean; reason: string | null } | null>(null), [checking, setChecking] = useState(false);
+  async function check() { setChecking(true); try { setChk(await call(session.token, `/v1/stores/${id}/snippet/check`, { method: "POST" })); } catch (e) { setChk({ installed: false, reason: (e as Error).message }); } finally { setChecking(false); } }
   if (store.loading && !st) return <Loading what="Loading" />;
   if (store.error || !st) return <ErrorBox message={store.error ?? "Store not found."} onRetry={store.reload} />;
   const snippet = `<script async src="${SERVER}/v1/snippet.js" data-key="${st.public_key}"></script>`;
@@ -28,6 +30,8 @@ export default function SetupPage({ params }: { params: Promise<{ id: string }> 
       <section className="panel"><header className="panel-head"><div><h2>Track visitors</h2><p className="panel-hint">One line in your theme.</p></div></header>
         <div style={{ height: 8 }} /><div>
           <div className="status-line"><span className={`dot ${st.snippet_seen ? "on" : "pulse"}`} />{st.snippet_seen ? `Snippet detected, ${st.events.toLocaleString()} events received` : "Waiting for the first visit with the snippet"}</div></div>
+        <div className="row"><button className="btn primary" type="button" onClick={check} disabled={checking}>{checking ? "Checking your store" : "Check it is working"}</button>
+          {chk && (chk.installed ? <Chip kind="good">Tracking line found on your home page</Chip> : <span className="error-text" role="alert">{chk.reason}</span>)}</div>
         <div className="tabs">{(["shopify", "woocommerce", "other"] as const).map((t) => <button key={t} type="button" className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t === "other" ? "Other platforms" : t === "shopify" ? "Shopify" : "WooCommerce"}</button>)}</div>
         <div className="code" role="region" aria-label="Snippet"><button type="button" className="btn copy" onClick={() => { navigator.clipboard?.writeText(snippet); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>{snippet}</div>
         <ol className="howto-list">{GUIDE[tab].map((x) => <li key={x}>{x}</li>)}</ol>
