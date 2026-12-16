@@ -46,14 +46,14 @@ def build(s: Session, st: Store, lang: str = "en") -> dict[str, Any]:
         days = max(1, (cur.created - prev.created).days)
         facts["days"] = days
         if d > 0:
-            t = f"आपका स्कोर {days} दिन में {d} बढ़कर 100 में से {score} हो गया।" if hi else f"Your score rose by {d} in {days} days, to {score} out of 100."
+            t = f"आपका हेल्थ स्कोर {days} दिन में {d} बढ़कर 100 में से {score} हो गया।" if hi else f"Your store health score rose by {d} in {days} days, to {score} out of 100."
         elif d < 0:
-            t = f"आपका स्कोर {days} दिन में {-d} घटकर 100 में से {score} रह गया।" if hi else f"Your score fell by {-d} in {days} days, to {score} out of 100."
+            t = f"आपका हेल्थ स्कोर {days} दिन में {-d} घटकर 100 में से {score} रह गया।" if hi else f"Your store health score fell by {-d} in {days} days, to {score} out of 100."
         else:
-            t = f"आपका स्कोर {days} दिन से 100 में से {score} पर स्थिर है।" if hi else f"Your score is steady at {score} out of 100 over {days} days."
+            t = f"आपका हेल्थ स्कोर {days} दिन से 100 में से {score} पर स्थिर है।" if hi else f"Your store health score is steady at {score} out of 100 over {days} days."
         items.append({"kind": "score", "text": t})
     else:
-        items.append({"kind": "score", "text": f"आपका स्कोर 100 में से {score} है। तुलना के लिए दूसरा स्कैन चाहिए।" if hi else f"Your score is {score} out of 100. One more scan is needed to compare."})
+        items.append({"kind": "score", "text": f"आपका हेल्थ स्कोर 100 में से {score} है। तुलना के लिए दूसरा स्कैन चाहिए।" if hi else f"Your store health score is {score} out of 100. One more scan is needed to compare."})
     if fixed:
         items.append({"kind": "fixed", "text": f"इस हफ़्ते {len(fixed)} काम पूरे हुए।" if hi else f"{len(fixed)} {'thing was' if len(fixed) == 1 else 'things were'} fixed this week."})
     if alerts:
