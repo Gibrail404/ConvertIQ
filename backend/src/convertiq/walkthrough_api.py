@@ -11,10 +11,10 @@ import httpx
 from fastapi import BackgroundTasks, Depends, HTTPException, Response
 from sqlalchemy import func, select
 
-from . import auth, briefing, capture as capture_mod, livepage, walkthrough as wt
+from . import ask as ask_mod, auth, briefing, capture as capture_mod, livepage, walkthrough as wt
 from .safefetch import FetchError
 from .config import get_settings
-from .db import Audit, Event, Opportunity, PageCapture, Store, StoreProduct, TtsCache, User, UserSecret, Walkthrough, new_id, now
+from .db import Audit, Event, Opportunity, PageCapture, Store, StoreCollection, StoreProduct, TtsCache, User, UserSecret, Walkthrough, new_id, now
 
 SHARE_DAYS = 7
 CAPTURE_MAX_PAGES = 4
@@ -52,6 +52,23 @@ def register(app, ctx: SimpleNamespace) -> None:
         prods = s.scalars(select(StoreProduct).where(*base).order_by(StoreProduct.title).limit(8)).all()
         one = s.scalar(select(StoreProduct).where(*base, StoreProduct.url == st["page_url"]).limit(1)) or (prods[0] if prods else None)
         return {"store": (store.name or store.host) if store else "", "host": store.host if store else "", "product": card(one) if one else None, "grid": [card(p) for p in prods[:6]]}
+
+    def examples_for(s, run_id: str, ops: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Real names from this store for each finding, so every step says which products or pages, and the tour points at one of them."""
+        out: dict[str, dict[str, Any]] = {}
+        prod = {p.url: p.title for p in s.scalars(select(StoreProduct).where(StoreProduct.run_id == run_id))}
+        coll = {c.url: c.title for c in s.scalars(select(StoreCollection).where(StoreCollection.run_id == run_id))}
+        for op in ops:
+            urls = [str(e.get("entity_ref") or "") for e in (op.get("evidence") or {}).get("examples", []) if str(e.get("entity_ref") or "").startswith("http")]
+            names = [prod[u] for u in urls if u in prod] or [coll[u] for u in urls if u in coll]
+            ex: dict[str, Any] = {"names": list(dict.fromkeys(n for n in names if n))[:3]}
+            if urls:
+                ex["url"] = urls[0]
+            out[op["key"]] = ex
+        sold = s.scalars(select(StoreProduct).where(StoreProduct.run_id == run_id, StoreProduct.in_stock.is_(False)).order_by(StoreProduct.price.desc()).limit(3)).all()
+        if sold and any(o["key"] == "stock" for o in ops):
+            out["stock"] = {"names": [p.title for p in sold if p.title], "url": sold[0].url, "role": "button"}
+        return out
 
     def view(s, w: Walkthrough) -> dict[str, Any]:
         caps = captures_for(s, w.store_id, w.steps)
@@ -102,7 +119,9 @@ def register(app, ctx: SimpleNamespace) -> None:
         lang = lang if lang in wt.LANGS else "en"
         trk = tracked(s, st.id, 14, lang)
         al = briefing.unread_alerts(s, st.id)
-        steps = wt.build_script(st.url, a.score if a else None, products, ops, trk, lang, al)
+        facts = ask_mod.store_facts(s, run.id)
+        snap = {"name": (st.host or "").removeprefix("www."), "collections": facts["collections"], "no_price": facts["no_price"], "few_images": facts["few_images"], "thin_description": facts["thin_description"], "out_of_stock": facts["out_of_stock"]}
+        steps = wt.build_script(st.url, a.score if a else None, products, ops, trk, lang, al, snap, examples_for(s, run.id, ops))
         h = wt.content_hash(steps)
         w = s.scalar(select(Walkthrough).where(Walkthrough.store_id == st.id, Walkthrough.content_hash == h).limit(1))
         if not w:

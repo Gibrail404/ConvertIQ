@@ -92,11 +92,11 @@ export function TourPlayer({ steps, imageUrl, pageHtml, audioFor, fixHref, onClo
   useEffect(() => { const e = prefs?.engine ?? "neural"; setVoice(e === "neural" && !neuralAvailable ? "browser" : e); }, [neuralAvailable, prefs?.engine]);
   const clip = useCallback((n: number) => { if (!audioFor) return Promise.resolve(null); if (!cache.current[n]) cache.current[n] = audioFor(n).catch(() => null); return cache.current[n]; }, [audioFor]);
   useEffect(() => { let live = true; if (step && step.image && !(step.n in imgs)) imageUrl(step).then((u) => { if (live) setImgs((m) => ({ ...m, [step.n]: u })); }); return () => { live = false; }; }, [step, imgs, imageUrl]);
-  useEffect(() => {                                     // the store's real page for this step (and the next, ahead of time)
-    if (!pageHtml) return; let live = true;
-    for (const st of [step, steps[(step?.n ?? 0) + 1]]) if (st && !(st.page_url in htmls)) pageHtml(st).then((h) => { if (live) setHtmls((m) => ({ ...m, [st.page_url]: h })); });
-    return () => { live = false; };
-  }, [step, steps, htmls, pageHtml]);
+  const asked = useRef<Set<string>>(new Set());
+  useEffect(() => {                                     // the store's real page for this step (and the next, ahead of time); each page is asked for once
+    if (!pageHtml) return;
+    for (const st of [step, steps[(step?.n ?? 0) + 1]]) if (st && !asked.current.has(st.page_url)) { asked.current.add(st.page_url); pageHtml(st).then((h) => setHtmls((m) => ({ ...m, [st.page_url]: h }))).catch(() => setHtmls((m) => ({ ...m, [st.page_url]: null }))); }
+  }, [step, steps, pageHtml]);
   const stop = useCallback(() => { if (timer.current) clearTimeout(timer.current); if (typeof window !== "undefined") window.speechSynthesis?.cancel(); audio.current?.pause(); audio.current = null; level.current = 0; setOrb("idle"); }, []);
   const next = useCallback(() => { stop(); setI((k) => { if (k + 1 >= steps.length) { setDone(true); return k; } return k + 1; }); }, [steps.length, stop]);
   // speak (or wait out reading time), then move on
@@ -109,7 +109,12 @@ export function TourPlayer({ steps, imageUrl, pageHtml, audioFor, fixHref, onClo
       if (voice !== "off" && typeof window !== "undefined" && window.speechSynthesis) {
         const u = new SpeechSynthesisUtterance(step.say); u.rate = speed; u.lang = speechLang(lang); const bv = browserVoice(lang); if (bv) u.voice = bv;
         u.onstart = () => setOrb("speaking"); u.onboundary = () => { level.current = 0.45 + Math.random() * 0.45; setTimeout(() => { level.current *= 0.4; }, 110); };
-        u.onend = () => after(600); u.onerror = () => after(readMs);
+        let began = false, over = false;
+        const finish = (ms: number) => { if (over || cancelled) return; over = true; clearTimeout(w1); clearTimeout(w2); after(ms); };
+        const w1 = setTimeout(() => { if (!began && !cancelled) { window.speechSynthesis.cancel(); finish(readMs); } }, 3500);               // no voice installed or blocked: read it silently
+        const w2 = setTimeout(() => { if (cancelled) return; window.speechSynthesis.cancel(); finish(0); }, readMs * 2 + 6000);                      // a voice that never says it is done
+        u.onstart = () => { began = true; clearTimeout(w1); setOrb("speaking"); };
+        u.onend = () => finish(600); u.onerror = () => finish(readMs);
         window.speechSynthesis.cancel(); window.speechSynthesis.speak(u); return;
       }
       setOrb("speaking"); after(readMs + 600);

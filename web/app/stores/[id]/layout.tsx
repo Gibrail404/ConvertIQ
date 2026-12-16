@@ -44,9 +44,17 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
   const was = useRef(false);
   const [finished, setFinished] = useState(false);
   useEffect(() => {
-    if (was.current && !scanning) { setFinished(true); const t = setTimeout(() => setFinished(false), 9000); return () => clearTimeout(t); }
+    if (was.current && !scanning) {
+      setFinished(true);
+      const run = crawl.data?.run;      // a scan the owner just watched finish opens the spoken briefing by itself, once per scan
+      if (run && (run.status === "done" || run.status === "partial") && !path.endsWith("/tour") && typeof window !== "undefined" && !sessionStorage.getItem("tour-auto-" + run.id)) {
+        sessionStorage.setItem("tour-auto-" + run.id, "1");
+        router.push(`/stores/${id}/tour`);
+      }
+      const t = setTimeout(() => setFinished(false), 9000); return () => clearTimeout(t);
+    }
     was.current = scanning;
-  }, [scanning]);
+  }, [scanning]);   // eslint-disable-line react-hooks/exhaustive-deps
   const score = st?.audit?.score ?? null;
   const tone = score == null ? "" : score >= 80 ? "" : score >= 60 ? "warn" : "bad";
   const unread = alerts.data?.unread ?? 0;

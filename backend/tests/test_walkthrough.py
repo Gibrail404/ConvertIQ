@@ -90,7 +90,7 @@ def test_tracked_opening_needs_real_traffic():
     s = wt.build_script("https://x.test", 40, 10, [], t)[0]
     assert referee.guard(s["say"], s["facts"])[0]
     plain = wt.build_script("https://x.test", 40, 10, [], None)[0]
-    assert "not from your sales numbers" in plain["say"]
+    assert "not your sales" in plain["say"]
 
 
 def test_audio_needs_a_key_then_is_cached_by_text(client, user, scanned):
@@ -240,3 +240,32 @@ def test_market_signals_compare_two_reads_and_never_invent_removals():
 def test_signals_need_two_reads(client, user, scanned):
     r = client.get(f"/v1/stores/{scanned}/signals", headers=user).json()
     assert r["has_data"] is False and r["reads"] == 1
+
+
+def test_a_throttled_read_is_not_reported_as_a_broken_page():
+    from convertiq import rules as R
+    sig = lambda u, st: {"url": u, "type": "product", "status": st, "title": "T", "meta": "m", "h1": 1, "jsonld": ["Product"], "canonical": u, "links": [], "found_on": None}  # noqa: E731
+    out = R.seo_findings([sig("https://x.test/products/a", 429), sig("https://x.test/products/b", 404)], {}, {"sitemap_found": True})
+    errs = [f for f in out if f["rule_id"] == "seo.http_error"]
+    assert [f["entity_ref"] for f in errs] == ["https://x.test/products/b"]
+
+
+def test_policy_pages_outside_the_sitemap_are_found_before_calling_them_missing():
+    from convertiq import crawl
+
+    class C:
+        origin = "https://x.test"
+        def get(self, url):
+            return type("P", (), {"status": 200 if url.endswith("/policies/refund-policy") else 404, "text": "r" * 900})()
+    out = crawl.probe_policies(C(), [("https://x.test/products/a", "product")])
+    assert ("https://x.test/policies/refund-policy", "policy") in out
+    assert crawl.probe_policies(C(), [("https://x.test/pages/shipping-policy", "policy")]) == [("https://x.test/pages/shipping-policy", "policy")]
+
+
+def test_tour_names_real_products_and_reads_differently_per_store():
+    ops = [{"id": "o1", "key": "images", "title": "Add photos", "affected": 9, "of_total": 207, "priority": 9, "effort": 1, "severity": "high", "evidence": {}}]
+    ex = {"images": {"names": ["Blue Laces", "Ashtray"], "url": "https://x.test/products/blue-laces"}}
+    a = wt.build_script("https://x.test", None, 207, ops, None, "en", None, {"name": "x.test", "collections": 78, "no_price": 0, "few_images": 9, "thin_description": 9, "out_of_stock": 38}, ex)
+    b = wt.build_script("https://y.test", None, 30, ops, None, "en", None, {"name": "y.test", "collections": 3, "no_price": 12, "few_images": 20, "thin_description": 2, "out_of_stock": 0}, {})
+    assert "For example Blue Laces and Ashtray." in a[1]["say"] and a[1]["page_url"].endswith("/blue-laces")
+    assert a[0]["say"] != b[0]["say"] and "x.test" in a[0]["say"] and "82 percent are in stock" in a[0]["say"] and "1 fix found" in a[0]["say"]

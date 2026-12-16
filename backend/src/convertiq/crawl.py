@@ -122,6 +122,23 @@ _COLLECTION_URL = re.compile(r"/(collections?|categor(y|ies)|product-category|c)
 _POLICY_URL = re.compile(r"/(policies|pages)/[^/]*(shipping|return|refund|privacy|terms|delivery|exchange)", re.I)
 
 
+POLICY_PROBES = ("/policies/shipping-policy", "/policies/refund-policy", "/policies/return-policy", "/pages/shipping-policy", "/pages/shipping", "/pages/returns", "/pages/refund-policy", "/pages/return-policy", "/pages/shipping-and-returns", "/pages/returns-policy")
+
+
+def probe_policies(c: "Crawler", pages: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Many stores (Shopify above all) keep policy pages out of the sitemap. Before anyone is told they are missing, look at the usual addresses."""
+    if any(t == "policy" and re.search(r"ship|return|refund|deliver|exchange", u, re.I) for u, t in pages):
+        return pages
+    found = []
+    for path in POLICY_PROBES:
+        pg = c.get(c.origin + path)
+        if pg is not None and pg.status == 200 and len(pg.text or "") > 400:
+            found.append((c.origin + path, "policy"))
+            if len(found) >= 2:
+                break
+    return pages + found
+
+
 def classify(url: str) -> str:
     path = urlparse(url).path
     if _POLICY_URL.search(path):
@@ -353,7 +370,7 @@ def run_crawl(payload: dict[str, Any], ctx) -> None:
         budget_hit = False
         try:
             _stage(ctx, run_id, "pages", stats)
-            pages = discover(c)
+            pages = probe_policies(c, discover(c))
             with ctx.sm() as s:
                 _replace(s, StorePage, run_id, [StorePage(store_id=store_id, run_id=run_id, url=u[:600], type=t) for u, t in pages])
             stats["pages_discovered"] = {t: sum(1 for _, x in pages if x == t) for t in ("product", "collection", "policy", "other")}

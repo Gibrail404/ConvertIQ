@@ -146,6 +146,8 @@ def seo_findings(signals: list[dict[str, Any]], product_prices: dict[str, float]
             metas[norm_title(s["meta"])].append(s["url"])
     for s in pages:
         u = s["url"]
+        if s["status"] in THROTTLED:
+            continue                                   # the store asked us to slow down: that says nothing about the page, so no finding
         if s["status"] >= 400 or s["status"] == 0:
             out.append(_f("seo.http_error", u, status=s["status"]))
             continue
@@ -182,13 +184,16 @@ def seo_findings(signals: list[dict[str, Any]], product_prices: dict[str, float]
             elif s.get("jsonld_price") is not None and product_prices.get(u) is not None and abs(s["jsonld_price"] - product_prices[u]) > 0.01:
                 out.append(_f("seo.structured_price_mismatch", u, structured=s["jsonld_price"], catalog=product_prices[u]))
     for s in signals:
-        if s["type"] == "linked" and (s["status"] >= 400 or s["status"] == 0):
+        if s["type"] == "linked" and s["status"] not in THROTTLED and (s["status"] >= 400 or s["status"] == 0):
             out.append(_f("seo.broken_internal_link", s["found_on"] or s["url"], broken=s["url"], status=s["status"]))
     if not site.get("sitemap_found"):
         out.append(_f("seo.no_sitemap", "site"))
     if site.get("skipped_by_robots"):
         out.append(_f("seo.robots_blocks_catalog", "site", paths_skipped=site["skipped_by_robots"]))
     return out
+
+
+THROTTLED = {408, 425, 429, 502, 503, 504}      # "too many requests" or "try later": our reading was refused, the page is not proven broken
 
 
 def conversion_findings(audit_checks: list[dict[str, Any]], policy_urls: list[str], have_sitemap: bool) -> list[dict[str, Any]]:

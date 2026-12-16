@@ -104,22 +104,57 @@ def _page_for(op: dict[str, Any], kind: str, store_url: str) -> str:
     return store_url
 
 
-def opening_line(score: float | None, products: int, issues: int, tracked: dict[str, Any] | None, lang: str = "en") -> tuple[str, dict[str, Any]]:
+def _pct(n: int, total: int) -> int:
+    return round(100 * n / total) if total else 0
+
+
+def _strength(snap: dict[str, Any], hi: bool) -> tuple[str, dict[str, int]]:
+    """The best and the weakest basic of this catalog, from the scan itself, so no two stores read alike."""
+    n = int(snap.get("products") or 0)
+    items = [("priced", n - int(snap.get("no_price") or 0), "have a price", "पर कीमत है"), ("photos", n - int(snap.get("few_images") or 0), "have three or more photos", "में तीन या ज़्यादा फ़ोटो हैं"),
+             ("described", n - int(snap.get("thin_description") or 0), "have a proper description", "का विवरण ठीक है"), ("stocked", n - int(snap.get("out_of_stock") or 0), "are in stock", "स्टॉक में हैं")]
+    scored = sorted(((_pct(v, n), k, en, hin) for k, v, en, hin in items), reverse=True)
+    best, worst = scored[0], scored[-1]
+    facts = {"best_pct": best[0], "worst_pct": worst[0]}
+    if best[0] == worst[0]:
+        return "", facts
+    if hi:
+        return f"{best[0]} प्रतिशत प्रोडक्ट्स {best[3]}, पर सिर्फ़ {worst[0]} प्रतिशत {worst[3]}।", facts
+    return f"{best[0]} percent of products {best[2]}, but only {worst[0]} percent {worst[2]}.", facts
+
+
+def opening_line(score: float | None, products: int, issues: int, tracked: dict[str, Any] | None, lang: str = "en", snap: dict[str, Any] | None = None, top: str = "") -> tuple[str, dict[str, Any]]:
     facts: dict[str, Any] = {"products": products, "issues": issues, "scale": 100}
     parts = []
     hi = lang == "hi"
+    name = str((snap or {}).get("name") or "").strip()
+    cols = int((snap or {}).get("collections") or 0)
+    if hi:
+        parts.append(f"{name + ': ' if name else ''}मैंने {products} प्रोडक्ट्स" + (f" और {cols} कलेक्शन" if cols else "") + " पढ़े।")
+    else:
+        parts.append(f"{name + ': ' if name else ''}I read {products} products" + (f" in {cols} {'collection' if cols == 1 else 'collections'}." if cols else "."))
+    facts.update({f"name_{i}": float(x) for i, x in enumerate(referee.NUM.findall(name))})      # digits in a store name are ours too
+    if cols:
+        facts["collections"] = cols
+    if snap and products:
+        line, f = _strength({**snap, "products": products}, hi)
+        if line:
+            parts.append(line)
+            facts.update(f)
     if score is not None:
         facts["score"] = round(score)
-        parts.append(f"आपका कन्वर्ज़न स्कोर 100 में से {round(score)} है।" if hi else f"Your conversion score is {round(score)} out of 100.")
-    if hi:
-        parts.append(f"मैंने {products} प्रोडक्ट्स पढ़े और {issues} चीज़ें ठीक करने लायक मिलीं।" if issues else f"मैंने {products} प्रोडक्ट्स पढ़े और कुछ ज़रूरी नहीं मिला।")
+        parts.append(f"कन्वर्ज़न स्कोर 100 में से {round(score)} है।" if hi else f"The conversion score is {round(score)} out of 100.")
+    if issues and top:
+        parts.append(f"{issues} चीज़ें ठीक करने लायक हैं, सबसे पहले: {top}।" if hi else f"{issues} {'fix' if issues == 1 else 'fixes'} found. Start with: {top}.")
+    elif issues:
+        parts.append(f"{issues} चीज़ें ठीक करने लायक हैं।" if hi else f"{issues} {'fix' if issues == 1 else 'fixes'} found.")
     else:
-        parts.append(f"I read {products} products and found {issues} things worth fixing." if issues else f"I read {products} products and found nothing urgent.")
+        parts.append("कुछ ज़रूरी नहीं मिला।" if hi else "Nothing urgent turned up.")
     if tracked:
         facts.update({k: v for k, v in tracked.items() if isinstance(v, (int, float))})
         parts.append(tracked["line"])
     else:
-        parts.append("ये नतीजे स्कैन से हैं, आपकी बिक्री के आँकड़ों से नहीं।" if hi else "These come from the scan, not from your sales numbers.")
+        parts.append("ये नतीजे स्कैन से हैं, बिक्री के आँकड़ों से नहीं।" if hi else "This is from the scan, not your sales.")
     return " ".join(parts), facts
 
 
@@ -134,20 +169,71 @@ def alert_step(n: int, store_url: str, alerts: dict[str, Any], lang: str) -> dic
             "facts": facts, "fix": None, "evidence": []}
 
 
-def build_script(store_url: str, score: float | None, products: int, ops: list[dict[str, Any]], tracked: dict[str, Any] | None = None, lang: str = "en", alerts: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+SAMPLED = {"conv_trust", "conv_content", "conv_cta"}      # counted on the product pages the audit opened, not on the whole catalog
+
+
+def _tidy(names: list[str]) -> list[str]:
+    """Short, distinct, speakable names: a shared brand prefix is dropped, a cut never leaves a dangling bracket."""
+    names = [re.sub(r"\s+", " ", n).strip() for n in names if n]
+    if len(names) > 1:
+        cut = names[0].split(" - ")[0] + " - " if " - " in names[0] else ""
+        if cut and all(n.startswith(cut) for n in names):
+            names = [n[len(cut):] for n in names]
+    out: list[str] = []
+    for n in names:
+        if len(n) > 34:
+            n = n[:34].rsplit(" ", 1)[0]
+        n = re.sub(r"[\s(\[,-]+$", "", n)
+        if n.count("(") > n.count(")"):
+            n = n.rsplit("(", 1)[0].strip()
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+def name_list(names: list[str], hi: bool) -> str:
+    short = _tidy(names)[:3]
+    if len(short) <= 1:
+        return "".join(short)
+    return ", ".join(short[:-1]) + (" और " if hi else " and ") + short[-1]
+
+
+SITE_CHECKS = {"conv.https": ("a secure connection", "सुरक्षित कनेक्शन"), "conv.viewport": ("the phone layout", "फ़ोन का लेआउट"), "conv.meta": ("the home page title and description", "होम पेज का टाइटल और विवरण"),
+               "conv.speed": ("page speed", "पेज की स्पीड"), "conv.weight": ("page weight", "पेज का वज़न")}
+
+
+def build_script(store_url: str, score: float | None, products: int, ops: list[dict[str, Any]], tracked: dict[str, Any] | None = None, lang: str = "en", alerts: dict[str, Any] | None = None,
+                 snap: dict[str, Any] | None = None, examples: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Opening step, up to MAX_STEPS-2 open opportunities (best priority first), then the monitor's latest alert if there is one. Pure: same inputs, same script."""
     lang = lang if lang in LANGS else "en"
     steps: list[dict[str, Any]] = []
-    say, facts = opening_line(score, products, len(ops), tracked, lang)
+    ranked = sorted(ops, key=lambda o: -float(o.get("priority") or 0))
+    say, facts = opening_line(score, products, len(ops), tracked, lang, snap, ranked[0]["title"].rstrip(".") if ranked else "")
     steps.append({"n": 0, "key": "opening", "agent": "Briefing lead", "page_kind": "site", "page_url": store_url, "role": "header", "say": say, "why": "", "facts": facts, "template": say, "fix": None, "evidence": []})
     room = MAX_STEPS - 1 - (1 if alerts else 0)
-    for op in sorted(ops, key=lambda o: -float(o.get("priority") or 0))[:room]:
+    ex_all = examples or {}
+    for op in ranked[:room]:
         kind, role, tpl, why = STEP_TEMPLATES.get(op["key"], FALLBACK)
         if lang == "hi":
             tpl = HI.get(op["key"], HI_FALLBACK)
+        elif op["key"] in SAMPLED:
+            tpl = tpl.replace("{affected} of {of_total} product pages", "{affected} of the {of_total} product pages I checked")
+        ex = ex_all.get(op["key"]) or {}
+        names = [str(x) for x in ex.get("names", []) if x]
+        sl = slots(op)
+        if op["key"] == "conv_site":
+            failed = [SITE_CHECKS[r][1 if lang == "hi" else 0] for r in ((op.get("evidence") or {}).get("rules") or {}) if r in SITE_CHECKS]
+            joined = (" और " if lang == "hi" else " and ").join(failed[:3])
+            tpl = (f"साइट की बुनियादी चीज़ें फ़ेल हैं: {joined}।" if lang == "hi" else f"These site-wide basics fail: {joined}.") if failed else tpl
+            names = []
+        elif op["key"] == "duplicates" and sl["pct"] > 50 and lang != "hi":
+            tpl = "{affected} of {of_total} products look very similar to another product. That is often colour or size variants listed separately, so check it, but it is not a defect by itself."
         text = _line(tpl, op)
-        steps.append({"n": len(steps), "key": op["key"], "agent": AGENT_OF.get(op["key"], "Conversion auditor"), "page_kind": kind, "page_url": _page_for(op, kind, store_url), "role": role, "say": text, "template": text, "why": why,
-                      "facts": numbers_for(op), "fix": {"opportunity_id": op.get("id"), "title": op["title"], "effort": op.get("effort"), "severity": op.get("severity")},
+        if names:
+            text += (f" जैसे {name_list(names, True)}।" if lang == "hi" else f" For example {name_list(names, False)}.")
+        page = ex.get("url") or _page_for(op, kind, store_url)
+        steps.append({"n": len(steps), "key": op["key"], "agent": AGENT_OF.get(op["key"], "Conversion auditor"), "page_kind": kind, "page_url": page, "role": ex.get("role") or role, "say": text, "template": text, "why": why, "examples": names[:3],
+                      "facts": {**numbers_for(op), **{f"ex_{j}": float(x) for j, x in enumerate(referee.NUM.findall(" ".join(names[:3])))}}, "fix": {"opportunity_id": op.get("id"), "title": op["title"], "effort": op.get("effort"), "severity": op.get("severity")},
                       "evidence": [str(r) for r in ((op.get("evidence") or {}).get("rules") or {})][:4]})
     if alerts:
         steps.append(alert_step(len(steps), store_url, alerts, lang))
@@ -196,6 +282,7 @@ def polish(steps: list[dict[str, Any]], llm: LLM | None, reports: list[dict[str,
         return steps, {"calls": 0, "accepted": 0, "rejected": 0}
     reports = reports or []
     extra = {f"r{i}_{k}": v for i, r in enumerate(reports) for k, v in (r.get("facts") or {}).items() if isinstance(v, (int, float))}
+    extra.update({f"ex{n}_{j}": float(x) for n, st in enumerate(steps) for j, x in enumerate(referee.NUM.findall(" ".join(st.get("examples") or [])))})
     brief = {"language": LANGS.get(lang, "English"), "reports": [{"agent": r["agent"], "report": r["headline"]} for r in reports],
              "steps": [{"i": s["n"], "agent": s.get("agent", ""), "draft": s["template"]} for s in steps]}
     try:
