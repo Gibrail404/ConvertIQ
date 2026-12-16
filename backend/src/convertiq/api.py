@@ -71,6 +71,8 @@ def create_app(shared: shared_mod.Shared | None = None) -> FastAPI:
     limiter = shared or shared_mod.Shared.from_url(cfg.redis_url)
     worker = queue_mod.Worker(SessionLocal, {})
     app = FastAPI(title="ConvertIQ API", version="0.2.0")
+    from starlette.middleware.gzip import GZipMiddleware
+    app.add_middleware(GZipMiddleware, minimum_size=1024)   # smaller JSON on the wire
 
     # ---------- CORS: public collection endpoints are open to any store; everything else only to our own web app ----------
     @app.middleware("http")

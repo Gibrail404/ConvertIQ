@@ -3,7 +3,7 @@ import { createContext, use, useContext, useEffect, useRef, useState, type React
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "@/components/providers";
-import { call, useApi, type AlertList, type CrawlRunT, type Store } from "@/lib/api";
+import { call, prefetch, useApi, type AlertList, type CrawlRunT, type Store } from "@/lib/api";
 import { PlatformBadge } from "@/components/ui";
 import { STORE_TABS } from "@/lib/nav";
 import { ScanStage } from "@/components/scan-stage";
@@ -11,6 +11,10 @@ import { AskDock } from "@/components/ask";
 import { VoicePopup } from "@/components/voice-popup";
 import { DEFAULT_PREFS, loadPrefs, type VoicePrefs } from "@/lib/voice";
 
+const TAB_DATA: Record<string, (id: string) => string> = {   // the main call each tab makes, warmed on hover
+  "/opportunities": (id) => `/v1/stores/${id}/opportunities?view=open`, "/fixes": (id) => `/v1/stores/${id}/fixes`, "/health": (id) => `/v1/stores/${id}/overview`,
+  "/merch": (id) => `/v1/stores/${id}/merchandising`, "/monitor": (id) => `/v1/stores/${id}/schedule`, "/tests": (id) => `/v1/stores/${id}/experiments`, "/catalog": (id) => `/v1/stores/${id}/collections`,
+};
 const ScanCtx = createContext<{ scan: () => Promise<void>; scanning: boolean }>({ scan: async () => undefined, scanning: false });
 /** Starts one scan: the conversion audit and the full catalog read together. */
 export const useScan = () => useContext(ScanCtx);
@@ -68,7 +72,7 @@ export default function StoreLayout({ children, params }: { children: ReactNode;
           {STORE_TABS.map((t) => {
             const href = `/stores/${id}${t.path}`;
             const active = t.path === "" ? path === href : path.startsWith(href);
-            return <Link key={t.path} href={href} className={active ? "active" : ""} title={t.hint} aria-current={active ? "page" : undefined}>{t.label}{t.path === "/monitor" && unread > 0 && <span className="badge-n">{unread}</span>}</Link>;
+            return <Link key={t.path} href={href} onMouseEnter={() => { const p = TAB_DATA[t.path]; if (p) prefetch(session.token, p(id)); }} className={active ? "active" : ""} title={t.hint} aria-current={active ? "page" : undefined}>{t.label}{t.path === "/monitor" && unread > 0 && <span className="badge-n">{unread}</span>}</Link>;
           })}
         </nav>
       </div>

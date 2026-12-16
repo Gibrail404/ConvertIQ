@@ -37,20 +37,43 @@ export async function authenticate(mode: "login" | "signup", body: { email: stri
   return { token: j.token, name: j.user.name || j.user.email, email: j.user.email };
 }
 
+// Shared client cache: stale-while-revalidate. A page that was seen before shows its last data at once and refreshes quietly;
+// identical requests made together (layout + page) share one network call.
+const cache = new Map<string, { data: unknown; at: number }>();
+const inflight = new Map<string, { p: Promise<unknown>; at: number }>();
+const SHARE_MS = 1500;
+function shared<T>(token: string, path: string, force: boolean): Promise<T> {
+  const key = token + " " + path, f = inflight.get(key);
+  if (f && !force && Date.now() - f.at < SHARE_MS) return f.p as Promise<T>;
+  const p = call<T>(token, path).then((d) => { cache.set(key, { data: d, at: Date.now() }); return d; }).finally(() => { if (inflight.get(key)?.p === p) setTimeout(() => { if (inflight.get(key)?.p === p) inflight.delete(key); }, SHARE_MS); });
+  inflight.set(key, { p, at: Date.now() });
+  return p;
+}
+export function clearApiCache() { cache.clear(); inflight.clear(); }
+if (typeof window !== "undefined") window.addEventListener(SIGNED_OUT_EVENT, clearApiCache);
+export function peek<T>(token: string, path: string): T | null { return (cache.get(token + " " + path)?.data as T) ?? null; }
+/** Warm the cache ahead of a click (for example on hover). */
+export function prefetch(token: string, path: string) { const c = cache.get(token + " " + path); if (!c || Date.now() - c.at > 10_000) shared(token, path, false).catch(() => {}); }
+
 export function useApi<T>(token: string, path: string | null, opts: { pollMs?: number; poll?: (d: T) => boolean } = {}) {
-  const [data, setData] = useState<T | null>(null);
+  const seed = path ? peek<T>(token, path) : null;
+  const [data, setData] = useState<T | null>(seed);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!seed);
   const [n, setN] = useState(0);
   const reload = useCallback(() => setN((x) => x + 1), []);
   const optsRef = useRef(opts); optsRef.current = opts;
+  const prev = useRef<string | null>(null);
   useEffect(() => {
     if (!path) { setLoading(false); return; }
     let live = true, timer: number | undefined;
+    const cached = peek<T>(token, path), forced = prev.current === token + path && n > 0;
+    prev.current = token + path;
+    if (cached) { setData(cached); setLoading(false); } else { setData(null); }
     const run = async (first: boolean) => {
-      if (first) setLoading(true);
+      if (first && !cached) setLoading(true);
       try {
-        const d = await call<T>(token, path);
+        const d = await shared<T>(token, path, !first || forced);
         if (!live) return;
         setData(d); setError(null);
         if (optsRef.current.pollMs && optsRef.current.poll?.(d)) timer = window.setTimeout(() => run(false), optsRef.current.pollMs);
