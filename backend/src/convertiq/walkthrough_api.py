@@ -170,19 +170,8 @@ def register(app, ctx: SimpleNamespace) -> None:
         except FetchError as e:
             raise HTTPException(502, str(e)) from None
 
-    # ---------- audio: free browser voice by default; neural voice only on request, cached by text ----------
-    @app.post("/v1/stores/{store_id}/walkthrough/audio")
-    def audio(store_id: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
-        st = own_store(store_id, user, s)
-        w = latest(s, st.id)
-        n = body.get("n")
-        if not w or not isinstance(n, int) or not 0 <= n < len(w.steps):
-            raise HTTPException(422, "Choose a step of the tour.")
-        text = w.steps[n]["say"][:TTS_MAX_CHARS]          # only text we wrote ever reaches the voice model
-        voice = str(body.get("voice") or wt.DEFAULT_VOICE)
-        voice = voice if voice in wt.VOICES else wt.DEFAULT_VOICE
-        lang = str(body.get("lang") or "en")
-        lang = lang if lang in wt.LANGS else "en"
+    def speak(s, user: User, text: str, voice: str, lang: str) -> Response:
+        """The neural voice for text we wrote, cached by text. Used by the tour and the weekly briefing."""
         key = wt.tts_key(voice, text, lang)
         hit = s.get(TtsCache, key)
         if hit:
@@ -212,6 +201,40 @@ def register(app, ctx: SimpleNamespace) -> None:
             ctx.record_calls(s, user.id, [usage])
         s.commit()
         return Response(wav, media_type="audio/wav", headers={"X-Cache": "miss"})
+
+    # ---------- audio: free browser voice by default; neural voice only on request, cached by text ----------
+    @app.post("/v1/stores/{store_id}/walkthrough/audio")
+    def audio(store_id: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        w = latest(s, st.id)
+        n = body.get("n")
+        if not w or not isinstance(n, int) or not 0 <= n < len(w.steps):
+            raise HTTPException(422, "Choose a step of the tour.")
+        text = w.steps[n]["say"][:TTS_MAX_CHARS]          # only text we wrote ever reaches the voice model
+        voice = str(body.get("voice") or wt.DEFAULT_VOICE)
+        voice = voice if voice in wt.VOICES else wt.DEFAULT_VOICE
+        lang = str(body.get("lang") or "en")
+        lang = lang if lang in wt.LANGS else "en"
+        return speak(s, user, text, voice, lang)
+
+    # ---------- weekly briefing: what changed since the last read, spoken ----------
+    def weekly_text(s, st: Store, lang: str) -> dict[str, Any]:
+        from . import weekly
+        return weekly.build(s, st, lang if lang in wt.LANGS else "en")
+
+    @app.get("/v1/stores/{store_id}/briefing/weekly")
+    def weekly_briefing(store_id: str, lang: str = "en", s=Depends(db), user: User = Depends(current_user)):
+        return weekly_text(s, own_store(store_id, user, s), lang)
+
+    @app.post("/v1/stores/{store_id}/briefing/weekly/audio")
+    def weekly_audio(store_id: str, body: dict[str, Any], s=Depends(db), user: User = Depends(current_user)):
+        st = own_store(store_id, user, s)
+        lang = str(body.get("lang") or "en"); lang = lang if lang in wt.LANGS else "en"
+        voice = str(body.get("voice") or wt.DEFAULT_VOICE); voice = voice if voice in wt.VOICES else wt.DEFAULT_VOICE
+        b = weekly_text(s, st, lang)
+        if not b["has_data"]:
+            raise HTTPException(409, "Scan the store first.")
+        return speak(s, user, b["say"][:TTS_MAX_CHARS], voice, lang)      # only text we built from stored scans reaches the voice
 
     # ---------- share: read-only, expires, no store internals ----------
     @app.post("/v1/stores/{store_id}/walkthrough/share")

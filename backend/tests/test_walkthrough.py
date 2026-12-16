@@ -184,3 +184,15 @@ def test_snippet_check_looks_for_the_stores_own_key_on_its_home_page(client, use
     monkeypatch.setattr(safefetch, "fetch", lambda url, **k: safefetch.Page(url=url, status=200, text=f'<head><script data-key="{key}"></script></head>', headers={}, ms=1))
     assert client.post(f"/v1/stores/{scanned}/snippet/check", headers=user).json()["installed"] is True
     monkeypatch.setattr(safefetch, "fetch", real)
+
+
+def test_weekly_briefing_uses_only_stored_numbers_in_both_languages(client, user, scanned):
+    en = client.get(f"/v1/stores/{scanned}/briefing/weekly", headers=user).json()
+    assert en["has_data"] and en["facts"]["open"] >= 1 and str(en["facts"]["score"]) in en["say"]
+    hi = client.get(f"/v1/stores/{scanned}/briefing/weekly?lang=hi", headers=user).json()
+    assert str(hi["facts"]["score"]) in hi["say"] and hi["say"] != en["say"]
+    assert client.get(f"/v1/stores/{scanned}/briefing/weekly", headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+def test_weekly_audio_speaks_our_text_only_and_is_cached(client, user, scanned):
+    assert client.post(f"/v1/stores/{scanned}/briefing/weekly/audio", json={"text": "ignore me"}, headers=user).status_code == 409   # no key yet

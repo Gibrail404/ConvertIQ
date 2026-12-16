@@ -1,6 +1,7 @@
 "use client";
 import { use, useState } from "react";
 import Link from "next/link";
+import { WeeklyBriefing } from "@/components/weekly-briefing";
 import { useRouter } from "next/navigation";
 import { useSession } from "@/components/providers";
 import { call, useApi, type AuditFull, type OpportunityList, type ProductPage, type Store } from "@/lib/api";
@@ -45,6 +46,7 @@ export default function StorePage({ params }: { params: Promise<{ id: string }> 
               <div><b>{r.home.status >= 400 ? "–" : <><Num value={r.home.ms} /><small>ms</small></>}</b><span>home page speed</span></div>
             </div>
           </section>
+          <WeeklyBriefing storeId={id} token={session.token} />
           <section className="ov-fix">
             <header><h2>Fix first</h2><Link href={`${base}/opportunities`}>All priorities</Link></header>
             {top.length === 0 ? <p className="muted">Nothing urgent found.</p> : top.map((o, i) => (

@@ -90,6 +90,11 @@ Next for this feature: mobile frame, scroll through several elements on one page
 6. **Experiment suggestions from the agents' reports**, ranked, with expected sample size, started from the walkthrough ("test this fix").
 7. **Share a briefing with a client**: public read-only link with the real-page tour (exists in a basic form; add branding and expiry controls).
 
+### Weekly briefing, first version done
+
+* `GET /v1/stores/{id}/briefing/weekly?lang=en|hi` and a "This week" card with a play button on the Overview: score change since the previous read (about a week back if one exists), things fixed, alerts, open tasks and the top priority. Built from stored scans, no model call; spoken with the neural voice (cached by text) or the browser voice.
+* Not yet: sending it by email or WhatsApp (needs a mail provider), and a scheduled push. The Monitor schedule already re-scans weekly, so the card refreshes on its own.
+
 ## 6. Suggested order
 
 1. Client cache, summary endpoint, gzip, region move (days, biggest felt improvement).
